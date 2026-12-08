@@ -172,6 +172,7 @@ figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background
 .tick{position:absolute;top:8px;left:8px;z-index:1;width:30px;height:30px;border-radius:50%;border:2px solid #fff;background:rgba(29,27,28,.28);color:#fff;box-shadow:0 1px 5px rgba(0,0,0,.35);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .tick svg{opacity:0}
 .tick:hover{background:rgba(29,27,28,.5)}
+@media (hover:hover){.tick{opacity:0;transition:opacity .15s} figure:hover .tick,.tick:focus-visible,body.selecting .tick{opacity:1}}
 figure.sel{box-shadow:0 0 0 3px var(--ink),0 6px 18px rgba(0,0,0,.18)}
 figure.sel .tick{background:var(--ink)} figure.sel .tick svg{opacity:1}
 figure.sel img{opacity:.82}
