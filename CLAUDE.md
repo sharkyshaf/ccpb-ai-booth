@@ -27,6 +27,7 @@
 ## Deployment (done 16 Nov 2026)
 - GitHub: https://github.com/sharkyshaf/ccpb-ai-booth (private, branch `main`). Railway auto-deploys on push (Railway GitHub app was given repo access).
 - Live: https://ccpb-ai-booth-production.up.railway.app – volume at /data, `DATA_DIR=/data`, `PUBLIC_URL` set. Photos survive restarts. AI is ON (OpenRouter key set in Railway).
+- Railway plan: **Hobby** (upgraded 8 Dec 2026; was trial). Region US East (Singapore is an option to move later).
 - Gotcha: Railway holds variable changes until you click Deploy / Apply changes.
 
 ## Next steps
