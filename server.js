@@ -58,7 +58,7 @@ app.use(express.static(path.join(__dirname, "public")));
 app.use("/photos", express.static(PHOTO_DIR, { maxAge: "7d" }));
 
 app.get("/api/health", (req, res) => {
-  res.json({ ok: true, version: 9, demoMode: DEMO_MODE, model: DEMO_MODE ? null : OPENROUTER_MODEL });
+  res.json({ ok: true, version: 10, demoMode: DEMO_MODE, model: DEMO_MODE ? null : OPENROUTER_MODEL });
 });
 
 app.get("/api/themes", (req, res) => {
@@ -213,14 +213,28 @@ ${sections || `<p class="empty">No photos yet.</p>`}
 </div></body></html>`);
 });
 
-// Small preview image (made once, then kept)
+// Small preview image (made once, then kept). Only 2 are made at a time, so opening a
+// gallery with hundreds of new photos can't use up the server's memory.
+sharp.cache(false);
+let thumbsRunning = 0;
+const thumbQueue = [];
+async function makeThumb(src, thumb) {
+  if (thumbsRunning >= 2) await new Promise((r) => thumbQueue.push(r));
+  thumbsRunning++;
+  try {
+    if (!fs.existsSync(thumb)) await sharp(src).resize({ width: 400 }).jpeg({ quality: 80 }).toFile(thumb);
+  } finally {
+    thumbsRunning--;
+    thumbQueue.shift()?.();
+  }
+}
 app.get("/admin/thumb/:id", async (req, res) => {
   const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
   const src = path.join(PHOTO_DIR, `${id}.jpg`);
   const thumb = path.join(THUMB_DIR, `${id}.jpg`);
   try {
     if (!fs.existsSync(src)) return res.status(404).end();
-    if (!fs.existsSync(thumb)) await sharp(src).resize({ width: 400 }).jpeg({ quality: 80 }).toFile(thumb);
+    if (!fs.existsSync(thumb)) await makeThumb(src, thumb);
     res.set("Cache-Control", "private, max-age=604800");
     res.sendFile(thumb);
   } catch (err) {
