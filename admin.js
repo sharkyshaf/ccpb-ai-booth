@@ -112,8 +112,8 @@ function hide(){ lb.classList.remove('on'); img.removeAttribute('src'); }
 document.querySelectorAll('.open').forEach(b => b.onclick = () => show(photos.findIndex(p => p.id === b.dataset.id)));
 // Delete (dashboard only): photo moves to the server's "deleted" folder and disappears from every page.
 async function del(id){
-  if (!confirm("Delete this photo? It disappears from the dashboard and the album, and the guest's QR link stops working.")) return false;
-  try{ await send('/admin/api/photos/' + id + '/delete', {}); }catch(e){ alert(e.message); return false; }
+  if (!(await ask({ title: 'Delete this photo?', text: "It disappears from the dashboard and the album, and the guest's QR link stops working.", ok: 'Delete photo', danger: true }))) return false;
+  try{ await send('/admin/api/photos/' + id + '/delete', {}); }catch(e){ tell('Could not delete', e.message); return false; }
   document.querySelectorAll('figure[data-id="' + id + '"]').forEach(f => f.remove());
   const i = photos.findIndex(p => p.id === id); if (i >= 0) photos.splice(i, 1);
   return true;
@@ -188,11 +188,41 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
 .tag{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:#efeeef;color:var(--muted)}
 .tag.on{background:#e3efe7;color:var(--ok)}
 ${GRID_CSS}
+#ask{position:fixed;inset:0;z-index:20;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)}
+#ask.on{display:flex;animation:askfade .15s ease-out}
+#ask .box{background:#fff;border-radius:20px;max-width:420px;width:100%;padding:24px 24px 20px;box-shadow:0 20px 60px rgba(0,0,0,.25);animation:askpop .18s ease-out}
+#ask h3{font-family:"Crimson Pro",serif;font-size:24px;font-weight:600;margin:0 0 8px}
+#ask p{margin:0;color:#4a4749;font-size:15px;line-height:1.5}
+#ask .btns{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+#ask .btn.danger.solid{background:var(--bad);color:#fff;border-color:var(--bad)}
+@keyframes askfade{from{opacity:0}} @keyframes askpop{from{transform:translateY(8px) scale(.97);opacity:0}}
 </style></head><body><div class="wrap">
 <div class="top"><div class="brand">Cetak Cetak · Dashboard</div>
 <nav>${tab("/admin/events", "Events", "events")}${tab("/admin", "Photos", "photos")}${tab("/admin/looks", "Looks", "looks")}${tab("/admin/cover", "Default cover", "cover")}</nav></div>
 ${body}
 </div>
+<div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="askT"><div class="box"><h3 id="askT"></h3><p id="askP"></p>
+<div class="btns"><button class="btn ghost" id="askNo" type="button">Cancel</button><button class="btn" id="askYes" type="button">OK</button></div></div></div>
+<script>
+// Our own confirm / message box (instead of the browser's grey pop-up).
+// ask({ title, text, ok: 'Delete', danger: true }) → true if they press the button, false if Cancel.
+function ask(o){
+  const box = document.getElementById('ask'), yes = document.getElementById('askYes'), no = document.getElementById('askNo');
+  document.getElementById('askT').textContent = o.title || '';
+  document.getElementById('askP').textContent = o.text || '';
+  yes.textContent = o.ok || 'OK'; yes.className = 'btn' + (o.danger ? ' danger solid' : '');
+  no.hidden = !!o.noCancel;
+  box.classList.add('on'); yes.focus();
+  return new Promise(done => {
+    const close = (v) => { box.classList.remove('on'); yes.onclick = no.onclick = box.onclick = null; document.removeEventListener('keydown', key, true); done(v); };
+    const key = (e) => { if (e.key === 'Escape'){ e.stopPropagation(); close(false); } };
+    yes.onclick = () => close(true); no.onclick = () => close(false);
+    box.onclick = (e) => { if (e.target === box) close(false); };
+    document.addEventListener('keydown', key, true);
+  });
+}
+const tell = (title, text) => ask({ title, text, noCancel: true });
+</script>
 <script>
 // Small helper for the forms: send JSON, show the result.
 async function send(url, data, msgEl){
@@ -401,7 +431,7 @@ document.querySelectorAll('.look').forEach(card => {
     }catch(e){} finally{ q('.save').disabled = false; }
   };
   q('.del').onclick = async () => {
-    if (!confirm('Delete the look "' + q('.f-name').value + '"? This cannot be undone.')) return;
+    if (!(await ask({ title: 'Delete “' + q('.f-name').value + '”?', text: 'Guests will no longer see this look. This cannot be undone.', ok: 'Delete look', danger: true }))) return;
     try{ await send('/admin/api/looks/' + encodeURIComponent(id) + '/delete', {}, msg); location.reload(); }catch(e){}
   };
   card.querySelectorAll('[data-move]').forEach(b => b.onclick = async () => {
@@ -409,7 +439,7 @@ document.querySelectorAll('.look').forEach(card => {
   });
 });
 document.getElementById('add').onclick = async () => {
-  try{ const d = await send('/admin/api/looks', {}); location.href = '/admin/looks#' + d.id; location.reload(); }catch(e){ alert(e.message); }
+  try{ const d = await send('/admin/api/looks', {}); location.href = '/admin/looks#' + d.id; location.reload(); }catch(e){ tell('Could not add a look', e.message); }
 };
 </script>`
   );
@@ -547,12 +577,12 @@ ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption
 <script>${EVENT_FORM_JS}
 const api = '/admin/api/events/${e.id}';
 $('save').onclick = async () => { $('save').disabled = true; try{ await send(api, formData(), $('msg')); setTimeout(() => location.reload(), 600); }catch(e){} finally{ $('save').disabled = false; } };
-$('del').onclick = async () => { if (!confirm('Delete this event? Its photos are kept (they move to “not in any event”), but the album link stops working.')) return;
+$('del').onclick = async () => { if (!(await ask({ title: 'Delete this event?', text: 'Its photos are kept (they move to “not in any event”), but the album link stops working.', ok: 'Delete event', danger: true }))) return;
   try{ await send(api + '/delete', {}, $('msg')); location.href = '/admin/events'; }catch(e){} };
 for (const [id, on] of [['pin', true], ['unpin', false]]) if ($(id)) $(id).onclick = async () => { try{ await send(api + '/booth', { on }, $('bmsg')); location.reload(); }catch(e){} };
 $('albumOn').onchange = async () => { try{ await send(api + '/album', { on: $('albumOn').checked }, $('amsg')); location.reload(); }catch(e){ $('albumOn').checked = !$('albumOn').checked; } };
 if ($('copy')) $('copy').onclick = async () => { try{ await navigator.clipboard.writeText($('albumUrl').value); $('copy').textContent = 'Copied ✓'; }catch(e){ $('albumUrl').select(); } };
-if ($('newlink')) $('newlink').onclick = async () => { if (!confirm('Make a new album link? The old link will stop working for everyone who has it.')) return;
+if ($('newlink')) $('newlink').onclick = async () => { if (!(await ask({ title: 'Make a new album link?', text: 'The old link and QR code will stop working for everyone who has them.', ok: 'Make new link', danger: true }))) return;
   try{ await send(api + '/album', { newLink: true }, $('amsg')); location.reload(); }catch(e){} };
 if ($('claim')) $('claim').onclick = async () => { try{ await send(api + '/claim', {}, $('cmsg')); location.reload(); }catch(e){} };
 </script>`
