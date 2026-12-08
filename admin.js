@@ -58,13 +58,111 @@ function listPhotos() {
     .sort((a, b) => b.date - a.date);
 }
 const photosOfEvent = (id) => listPhotos().filter((p) => p.eventId === id);
-const albumPhotos = (id) => photosOfEvent(id).filter((p) => !p.deleteRequestedAt); // public album hides deletion requests
+const albumPhotos = photosOfEvent; // archived photos are not in PHOTO_DIR, so never in the album
 
-// Banner: guests who asked us to delete their photo (from their QR page)
-const requestBanner = (n) =>
-  n
-    ? `<div class="reqbar"><span><b>${n} guest${n === 1 ? "" : "s"}</b> asked us to delete ${n === 1 ? "their photo" : "their photos"}. Please delete ${n === 1 ? "it" : "them"} to respect their privacy.</span><a class="btn" href="/admin?requests=1">Show ${n === 1 ? "it" : "them"}</a></div>`
+// ---------- Archive (photos deleted by staff or by a guest's request) ----------
+// Archived photos live in DATA_DIR/deleted: hidden from the dashboard, album and guest link, but can be restored.
+function archivedMeta(id) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(DELETED_DIR, `${id}.json`), "utf8"));
+  } catch {
+    return {};
+  }
+}
+function listArchived() {
+  const eventNames = new Map(loadEvents().map((e) => [e.id, e.name]));
+  return fs
+    .readdirSync(DELETED_DIR)
+    .filter((f) => /^[a-f0-9]+\.jpg$/.test(f))
+    .map((f) => {
+      const id = f.slice(0, -4);
+      const meta = archivedMeta(id);
+      const mtime = fs.statSync(path.join(DELETED_DIR, f)).mtime;
+      const date = meta.createdAt ? new Date(meta.createdAt) : mtime;
+      const archivedAt = meta.archivedAt ? new Date(meta.archivedAt) : mtime;
+      const reason = meta.archivedReason || (meta.deleteRequestedAt ? "guest" : "staff");
+      return { ...meta, id, date, day: dayKey(date), archivedAt, reason, eventName: eventNames.get(meta.eventId) || "" };
+    })
+    .sort((a, b) => b.archivedAt - a.archivedAt);
+}
+// Move a photo into the archive. reason: "guest" (they asked) or "staff" (Delete button).
+function archivePhoto(id, reason) {
+  const src = path.join(PHOTO_DIR, `${id}.jpg`);
+  if (!fs.existsSync(src)) return false;
+  const meta = readMeta(id);
+  fs.writeFileSync(path.join(DELETED_DIR, `${id}.json`), JSON.stringify({ ...meta, id, archivedAt: new Date().toISOString(), archivedReason: reason }));
+  fs.renameSync(src, path.join(DELETED_DIR, `${id}.jpg`));
+  fs.rmSync(path.join(META_DIR, `${id}.json`), { force: true });
+  metaCache.delete(id);
+  console.log(`[archive] photo ${id} archived (${reason})`);
+  return true;
+}
+function restorePhoto(id) {
+  const src = path.join(DELETED_DIR, `${id}.jpg`);
+  if (!fs.existsSync(src)) return false;
+  const { archivedAt, archivedReason, deleteRequestedAt, ...meta } = archivedMeta(id);
+  fs.writeFileSync(path.join(META_DIR, `${id}.json`), JSON.stringify({ ...meta, id, restoredAt: new Date().toISOString() }));
+  fs.renameSync(src, path.join(PHOTO_DIR, `${id}.jpg`));
+  fs.rmSync(path.join(DELETED_DIR, `${id}.json`), { force: true });
+  metaCache.delete(id);
+  console.log(`[archive] photo ${id} restored`);
+  return true;
+}
+function deleteForever(id) {
+  const src = path.join(DELETED_DIR, `${id}.jpg`);
+  if (!fs.existsSync(src)) return false;
+  for (const f of [src, path.join(DELETED_DIR, `${id}.json`), path.join(THUMB_DIR, `${id}.jpg`)]) fs.rmSync(f, { force: true });
+  console.log(`[archive] photo ${id} deleted forever`);
+  return true;
+}
+// Small line linking to the archive, e.g. on the Photos tab and each event
+const archiveNote = (list, eventId) =>
+  list.length
+    ? `<a class="archnote" href="/admin/archive${eventId ? `?event=${eventId}` : ""}">🗂 ${list.length} photo${list.length === 1 ? " is" : "s are"} in the Archive${
+        list.some((p) => p.reason === "guest") ? ` (${list.filter((p) => p.reason === "guest").length} by guest request)` : ""
+      } – view / restore</a>`
     : "";
+
+function archivePage(req) {
+  const eventId = String(req.query.event || "");
+  const ev = eventId ? loadEvents().find((e) => e.id === eventId) : null;
+  const list = listArchived().filter((p) => !ev || p.eventId === ev.id);
+  const when = (d) => `${dayLabel(d)}, ${timeLabel(d)}`;
+  const cards = list
+    .map(
+      (p) => `<figure data-id="${p.id}"><div class="why ${p.reason}">${p.reason === "guest" ? "Guest asked to delete" : "Deleted by staff"}</div>
+<button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="/admin/archive/thumb/${p.id}" alt=""></button>
+<figcaption>${escapeHtml([p.eventName, `taken ${timeLabel(p.date)}, ${dayLabel(p.date)}`].filter(Boolean).join(" · "))}<br><span class="muted">Archived ${escapeHtml(when(p.archivedAt))}</span></figcaption>
+<div class="acts"><a class="dl" href="/admin/archive/photo/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a><button class="restore" data-id="${p.id}">Restore</button><button class="delp forever" data-id="${p.id}">Delete forever</button></div></figure>`
+    )
+    .join("");
+  return page(
+    "Archive",
+    "archive",
+    `<style>
+.why{font:700 12px "DM Sans",sans-serif;padding:6px 10px;background:#efeeef;color:var(--muted)}
+.why.guest{background:#f8e5e3;color:#a1342d}
+.restore{border:0;background:none;padding:0;font:700 13px "DM Sans",sans-serif;color:var(--ok);cursor:pointer;text-decoration:underline}
+.intro{max-width:760px}
+</style>
+${ev ? `<a class="muted" href="/admin/events/${ev.id}">‹ Back to ${escapeHtml(ev.name)}</a>` : ""}
+<h1>Archive${ev ? ` – ${escapeHtml(ev.name)}` : ""}</h1>
+<p class="muted intro">Photos deleted by staff, or removed because the guest pressed “Request deletion” on their QR page. They are hidden everywhere (dashboard, event album, guest link) but kept here in case of a mistake.
+<b>Restore</b> puts a photo back in its event and album. <b>Delete forever</b> removes it completely.${ev ? ` <a href="/admin/archive">See the whole archive</a>` : ""}</p>
+${list.length ? `<div class="grid" style="margin-top:18px">${cards}</div>` : `<p class="muted" style="margin-top:30px">The archive is empty.</p>`}
+${viewerBlock(list.map((p) => ({ src: `/admin/archive/photo/${p.id}.jpg`, id: p.id, caption: `${p.reason === "guest" ? "Guest asked to delete" : "Deleted by staff"} · ${when(p.archivedAt)}` })))}
+<script>
+document.querySelectorAll('.restore').forEach(b => b.onclick = async () => {
+  if (!(await ask({ title: 'Restore this photo?', text: 'It goes back into its event, the shared album and the guest QR link.', ok: 'Restore' }))) return;
+  try{ await send('/admin/api/archive/' + b.dataset.id + '/restore', {}); document.querySelector('figure[data-id="' + b.dataset.id + '"]').remove(); }catch(e){ tell('Could not restore', e.message); }
+});
+document.querySelectorAll('.forever').forEach(b => b.onclick = async () => {
+  if (!(await ask({ title: 'Delete forever?', text: 'This photo will be removed completely and can never be recovered.', ok: 'Delete forever', danger: true }))) return;
+  try{ await send('/admin/api/archive/' + b.dataset.id + '/forever', {}); document.querySelector('figure[data-id="' + b.dataset.id + '"]').remove(); }catch(e){ tell('Could not delete', e.message); }
+});
+</script>`
+  );
+}
 
 const modelShort = (m) => (m ? String(m).split("/").pop() : "");
 const photoCaption = (p) =>
@@ -89,7 +187,8 @@ figure.req{outline:3px solid var(--bad,#a1342d);outline-offset:-3px}
 .reqtag{background:#a1342d;color:#fff;font:700 12px "DM Sans",sans-serif;padding:6px 10px}
 .reqbar{background:#f8e5e3;color:#7a231d;border-radius:12px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:14px 0;font-size:14px}
 .reqbar .btn{background:#a1342d}
-.acts{gap:6px 12px} .acts a.dl{margin-right:auto}
+.acts{gap:6px 12px}
+.archnote{display:inline-block;margin:10px 0 0;font-size:14px;color:var(--muted)} .acts a.dl{margin-right:auto}
 .delp,.qrp{border:0;background:none;padding:0;font:700 13px "DM Sans",sans-serif;color:#a1342d;cursor:pointer;text-decoration:underline}
 .qrp{color:var(--ink)}
 #lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
@@ -105,7 +204,7 @@ figure.req{outline:3px solid var(--bad,#a1342d);outline-offset:-3px}
 // One photo card. i = its place in the viewer list.
 // canDelete = staff dashboard only (never on the public album)
 const photoCard = (p, thumbUrl, caption, canDelete = false) =>
-  `<figure data-id="${p.id}"${p.deleteRequestedAt && canDelete ? ` class="req"` : ""}>${p.deleteRequestedAt && canDelete ? `<div class="reqtag">Guest asked to delete</div>` : ""}<button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
+  `<figure data-id="${p.id}"><button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
 ${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}<div class="acts"><a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a>${canDelete ? `<button class="qrp" data-id="${p.id}">QR</button><button class="delp" data-id="${p.id}">Delete</button>` : ""}</div></figure>`;
 
 // The full-screen viewer: tap a photo, then swipe / arrows to go through them.
@@ -125,7 +224,7 @@ function hide(){ lb.classList.remove('on'); img.removeAttribute('src'); }
 document.querySelectorAll('.open').forEach(b => b.onclick = () => show(photos.findIndex(p => p.id === b.dataset.id)));
 // Delete (dashboard only): photo moves to the server's "deleted" folder and disappears from every page.
 async function del(id){
-  if (!(await ask({ title: 'Delete this photo?', text: "It disappears from the dashboard and the album, and the guest's QR link stops working.", ok: 'Delete photo', danger: true }))) return false;
+  if (!(await ask({ title: 'Delete this photo?', text: "It moves to the Archive: hidden from the dashboard, album and guest QR link. You can restore it from the Archive.", ok: 'Delete photo', danger: true }))) return false;
   try{ await send('/admin/api/photos/' + id + '/delete', {}); }catch(e){ tell('Could not delete', e.message); return false; }
   document.querySelectorAll('figure[data-id="' + id + '"]').forEach(f => f.remove());
   const i = photos.findIndex(p => p.id === id); if (i >= 0) photos.splice(i, 1);
@@ -218,7 +317,7 @@ ${GRID_CSS}
 @keyframes askfade{from{opacity:0}} @keyframes askpop{from{transform:translateY(8px) scale(.97);opacity:0}}
 </style></head><body><div class="wrap">
 <div class="top"><div class="brand">Cetak Cetak · Dashboard</div>
-<nav>${tab("/admin/events", "Events", "events")}${tab("/admin", "Photos", "photos")}${tab("/admin/looks", "Looks", "looks")}${tab("/admin/cover", "Default cover", "cover")}</nav></div>
+<nav>${tab("/admin/events", "Events", "events")}${tab("/admin", "Photos", "photos")}${tab("/admin/looks", "Looks", "looks")}${tab("/admin/cover", "Default cover", "cover")}${tab("/admin/archive", "Archive", "archive")}</nav></div>
 ${body}
 </div>
 <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="askT"><div class="box"><h3 id="askT"></h3><p id="askP"></p>
@@ -288,11 +387,8 @@ tick(); setInterval(tick, 30000);
 
 // ---------- Photos tab ----------
 function photosPage(req) {
-  const everything = listPhotos();
-  const requestsOnly = req.query.requests === "1";
-  const nRequests = everything.filter((p) => p.deleteRequestedAt).length;
-  const all = requestsOnly ? everything.filter((p) => p.deleteRequestedAt) : everything;
-  const q = requestsOnly ? "requests=1&" : "";
+  const all = listPhotos();
+  const q = "";
   const pages = Math.max(1, Math.ceil(all.length / PHOTOS_PER_PAGE));
   const pageNo = Math.min(pages, Math.max(1, parseInt(req.query.page, 10) || 1));
   const photos = all.slice((pageNo - 1) * PHOTOS_PER_PAGE, pageNo * PHOTOS_PER_PAGE);
@@ -306,7 +402,7 @@ function photosPage(req) {
     .map(([day, list]) => {
       const n = perDay.get(day);
       return `<section><div class="dayhead"><h2>${escapeHtml(dayLabel(list[0].date))}</h2><span class="muted">${n} photo${n === 1 ? "" : "s"}</span>
-${requestsOnly ? "" : `<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a>`}</div><div class="grid">${list.map((p) => photoCard(p, `/admin/thumb/${p.id}`, caption(p), true)).join("")}</div></section>`;
+<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a></div><div class="grid">${list.map((p) => photoCard(p, `/admin/thumb/${p.id}`, caption(p), true)).join("")}</div></section>`;
     })
     .join("");
 
@@ -326,15 +422,10 @@ ${requestsOnly ? "" : `<a class="btn" href="/admin/zip?day=${day}">Download day 
 .pager{display:flex;align-items:center;justify-content:center;gap:16px;margin:30px 0}
 .empty{margin-top:40px;text-align:center}
 </style>
-${
-    requestsOnly
-      ? `<a class="muted" href="/admin">‹ All photos</a><div class="head"><div><h1>Deletion requests</h1><span class="muted">Guests asked us to delete these photos from their QR page. They're already hidden from the shared album. Press Delete on each one.</span></div></div>
-${sections || `<p class="empty muted">No deletion requests left. ✓</p>`}`
-      : `<div class="head"><div><h1>Photos</h1><span class="muted">${all.length} photos in total · Malaysia time · tap a photo to view it large</span></div>
+<div class="head"><div><h1>Photos</h1><span class="muted">${all.length} photos in total · Malaysia time · tap a photo to view it large</span></div>
 ${all.length ? `<a class="btn ghost" href="/admin/zip">Download everything (zip)</a>` : ""}</div>
-${requestBanner(nRequests)}
-${sections || `<p class="empty muted">No photos yet.</p>`}`
-  }
+${archiveNote(listArchived())}
+${sections || `<p class="empty muted">No photos yet.</p>`}
 ${pager}
 ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: `${dayLabel(p.date)} · ${caption(p)}` })), true)}`
   );
@@ -502,22 +593,15 @@ const countdown = (e) => {
 function eventsPage() {
   const now = Date.now();
   const onBooth = boothEvent();
-  const counts = new Map(), reqs = new Map();
-  let nRequests = 0;
-  for (const p of listPhotos()) {
-    if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
-    if (p.deleteRequestedAt) {
-      nRequests++;
-      if (p.eventId) reqs.set(p.eventId, (reqs.get(p.eventId) || 0) + 1);
-    }
-  }
+  const counts = new Map();
+  for (const p of listPhotos()) if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
   const events = loadEvents().map((e) => ({ ...e, t: eventTimes(e) }));
   const coming = events.filter((e) => e.t.end > now).sort((a, b) => a.t.start - b.t.start);
   const past = events.filter((e) => e.t.end <= now).sort((a, b) => b.t.start - a.t.start);
   const card = (e) => {
     const n = counts.get(e.id) || 0;
     return `<a class="panel ev" href="/admin/events/${e.id}">
-<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}${onBooth?.id === e.id ? `<span class="tag on">On the booth now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}${reqs.get(e.id) ? `<span class="tag" style="background:#f8e5e3;color:#a1342d">${reqs.get(e.id)} deletion request${reqs.get(e.id) === 1 ? "" : "s"}</span>` : ""}</div>
+<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}${onBooth?.id === e.id ? `<span class="tag on">On the booth now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}</div>
 <div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
 <div class="muted">${n} photo${n === 1 ? "" : "s"}</div></a>`;
   };
@@ -534,7 +618,6 @@ h3{font:700 13px "DM Sans",sans-serif;text-transform:uppercase;letter-spacing:.1
 </style>
 <div class="head"><div><h1>Events</h1><span class="muted">Each event has its own cover, photos and shareable album.</span></div>
 <a class="btn" href="/admin/events/new">+ New event</a></div>
-${requestBanner(nRequests)}
 <div class="note">The booth switches to an event by itself, from <b>3 hours before</b> it starts until <b>3 hours after</b> it ends. In that time it shows the event's cover and puts new photos in the event.
 Right now the booth is showing: <b>${onBooth ? escapeHtml(onBooth.name) : "the default cover (no event)"}</b>.</div>
 <h3>Coming up &amp; live</h3>${coming.map(card).join("") || `<p class="muted">No upcoming events. Press “+ New event”.</p>`}
@@ -625,8 +708,7 @@ ${e.albumOn ? `<div class="linkbox"><input type="text" id="albumUrl" readonly va
 <p style="margin:14px 0 0"><button class="btn danger" id="newlink">Make a new link</button></p><p class="muted" style="margin:6px 0 0">The old link stops working.</p>` : ""}
 <span class="msg" id="amsg"></span></div>
 </div></div>
-${requestBanner(photos.filter((p) => p.deleteRequestedAt).length)}
-<div class="photoshead"><h2>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"}</span>
+<div class="photoshead"><h2>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"}</span>${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
 ${photos.length ? `<a class="btn" href="/admin/events/${e.id}/zip">Download all (zip)</a>` : ""}</div>
 ${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
 ${photos.length ? `<div class="grid">${photos.map((p) => photoCard(p, `/admin/thumb/${p.id}`, photoCaption(p), true)).join("")}</div>` : `<p class="muted">No photos yet. Photos taken on the booth during the event appear here.</p>`}
@@ -757,6 +839,8 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     res.set("WWW-Authenticate", 'Basic realm="CCPB Admin", charset="UTF-8"');
     res.status(401).send("Password needed.");
   });
+  for (const p of listPhotos()) if (p.deleteRequestedAt) archivePhoto(p.id, "guest");
+
   app.use("/admin", (req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
@@ -917,32 +1001,41 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     }
   });
 
-  // Delete a photo: moved (not destroyed) to DATA_DIR/deleted, so a mistake can still be undone by hand.
+  // Staff Delete → Archive (can be restored)
   app.post("/admin/api/photos/:id/delete", sameSiteJson, (req, res) => {
     const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
-    const src = path.join(PHOTO_DIR, `${id}.jpg`);
-    if (!id || !fs.existsSync(src)) return res.status(404).json({ error: "That photo is already gone. Reload the page." });
-    fs.renameSync(src, path.join(DELETED_DIR, `${id}.jpg`));
-    const meta = path.join(META_DIR, `${id}.json`);
-    if (fs.existsSync(meta)) fs.renameSync(meta, path.join(DELETED_DIR, `${id}.json`));
-    fs.rmSync(path.join(THUMB_DIR, `${id}.jpg`), { force: true });
-    metaCache.delete(id);
-    console.log(`[admin] photo deleted: ${id}`);
-    res.json({ ok: true, message: "Deleted" });
+    if (!id || !archivePhoto(id, "staff")) return res.status(404).json({ error: "That photo is already gone. Reload the page." });
+    res.json({ ok: true, message: "Moved to the Archive" });
   });
 
-  // Guest asks us to delete their photo (button on their /p/ page). Staff then delete it in the dashboard.
-  // Hidden from the public album straight away.
+  // Guest presses "Request deletion" on their /p/ page → straight to the Archive (gone from album + dashboard).
   app.post("/api/photos/:id/request-delete", (req, res) => {
     if (!req.is("application/json")) return res.status(415).json({ error: "Not allowed." });
     const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
-    if (!id || !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) return res.status(404).json({ error: "Photo not found." });
-    const meta = readMeta(id);
-    if (!meta.deleteRequestedAt) {
-      writeMeta(id, { ...meta, id, deleteRequestedAt: new Date().toISOString() });
-      console.log(`[privacy] guest asked to delete photo ${id}`);
-    }
+    if (id && fs.existsSync(path.join(DELETED_DIR, `${id}.jpg`))) return res.json({ ok: true }); // already done
+    if (!id || !archivePhoto(id, "guest")) return res.status(404).json({ error: "Photo not found." });
     res.json({ ok: true });
+  });
+
+  // Archive pages + actions (staff only, under /admin)
+  app.get("/admin/archive", (req, res) => res.send(archivePage(req)));
+  app.get("/admin/archive/photo/:file", (req, res) => {
+    const id = String(req.params.file).replace(/\.jpg$/, "").replace(/[^a-f0-9]/g, "");
+    const f = path.join(DELETED_DIR, `${id}.jpg`);
+    if (!id || !fs.existsSync(f)) return res.status(404).end();
+    res.sendFile(f);
+  });
+  app.get("/admin/archive/thumb/:id", (req, res) => serveThumb(String(req.params.id).replace(/[^a-f0-9]/g, ""), res, DELETED_DIR));
+  app.post("/admin/api/archive/:id/restore", sameSiteJson, (req, res) => {
+    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+    if (fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) return res.status(409).json({ error: "This photo is already back in Photos." });
+    if (!id || !restorePhoto(id)) return res.status(404).json({ error: "That photo is not in the archive. Reload the page." });
+    res.json({ ok: true, message: "Restored ✓" });
+  });
+  app.post("/admin/api/archive/:id/forever", sameSiteJson, (req, res) => {
+    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+    if (!id || !deleteForever(id)) return res.status(404).json({ error: "That photo is not in the archive. Reload the page." });
+    res.json({ ok: true, message: "Deleted forever" });
   });
 
   // ----- Public album (anyone with the secret link, only while sharing is on) -----
@@ -964,7 +1057,7 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
   app.get("/album/:token/thumb/:id", (req, res) => {
     const e = sharedEvent(req.params.token);
     const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
-    if (!e || !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`)) || readMeta(id).eventId !== e.id || readMeta(id).deleteRequestedAt) return res.status(404).end();
+    if (!e || !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`)) || readMeta(id).eventId !== e.id) return res.status(404).end();
     serveThumb(id, res);
   });
   app.get("/admin/looks", (req, res) => res.send(looksPage(baseRules)));
@@ -984,8 +1077,8 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     }
   }
   app.get("/admin/thumb/:id", (req, res) => serveThumb(String(req.params.id).replace(/[^a-f0-9]/g, ""), res));
-  async function serveThumb(id, res) {
-    const src = path.join(PHOTO_DIR, `${id}.jpg`);
+  async function serveThumb(id, res, dir = PHOTO_DIR) {
+    const src = path.join(dir, `${id}.jpg`);
     const thumb = path.join(THUMB_DIR, `${id}.jpg`);
     try {
       if (!fs.existsSync(src)) return res.status(404).end();

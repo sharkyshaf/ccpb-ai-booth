@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, loadVisibleThemes, loadEvents, boothEvent, boothCover } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, loadVisibleThemes, loadEvents, boothEvent, boothCover } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,7 +64,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 21,
+    version: 22,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -194,9 +194,26 @@ app.post("/api/generate", async (req, res) => {
 });
 
 // Guest download page (what the QR code opens on their phone)
+// What a guest sees on their link after the photo was removed
+function removedPage() {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600&family=DM+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"DM Sans",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
+.box{max-width:420px;background:#fff;border-radius:18px;padding:28px 24px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+h2{font-family:"Crimson Pro",serif;font-size:28px;margin:0 0 10px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}</style></head><body>
+<div class="box"><h2>This photo has been removed</h2><p>It's no longer in the event album.</p>
+<p>If you asked for it to be deleted by mistake, contact Cetak Cetak Photobooth and we can bring it back.</p>
+<p class="small">Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div></body></html>`;
+}
+
 app.get("/p/:id", (req, res) => {
   const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
-  if (!fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) return res.status(404).send("Photo not found.");
+  if (!fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) {
+    // Removed (guest asked, or staff deleted) – it's in the archive, so say so kindly.
+    if (id && fs.existsSync(path.join(DELETED_DIR, `${id}.jpg`))) return res.status(410).send(removedPage());
+    return res.status(404).send("Photo not found.");
+  }
   let albumLink = "";
   let deleteRequested = false;
   try {
@@ -234,13 +251,13 @@ p{color:#6d6a6c;font-size:14px}
 <p>iPhone: press and hold the photo, then tap "Save to Photos".</p>
 <div class="privacy" id="privacy">${
     deleteRequested
-      ? `<h3>Deletion requested ✓</h3><p class="done">Our team will delete this photo from our system.</p><p style="margin-top:6px">It is already hidden from the event album.</p>`
-      : `<h3>Your privacy matters to us</h3><p>After you've downloaded your photo, you can ask us to delete it from our system. Tap <b>Request deletion</b> and our team will remove it.</p>
+      ? `<h3>Deletion requested ✓</h3><p class="done">This photo has been removed.</p>`
+      : `<h3>Your privacy matters to us</h3><p>After you've downloaded your photo, you can ask us to delete it. Tap <b>Request deletion</b> and it will be removed from the event album straight away.</p>
 <button class="btn ghost sm" id="reqBtn" type="button">Request deletion</button>`
   }</div>
 <p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p>
 <div id="ask" role="alertdialog" aria-modal="true"><div class="box"><h3>Request deletion?</h3>
-<p>Please make sure you've downloaded your photo first. Once we delete it, we can't send it to you again.</p>
+<p>Please make sure you've downloaded your photo first. It will be removed from the event album right away.</p>
 <div class="row"><button class="btn ghost" id="no" type="button">Cancel</button><button class="btn red" id="yes" type="button">Yes, request deletion</button></div></div></div>
 <script>
 const ask = document.getElementById('ask'), btn = document.getElementById('reqBtn');
@@ -253,7 +270,8 @@ document.getElementById('yes').onclick = async () => {
     const r = await fetch('/api/photos/${id}/request-delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (!r.ok) throw new Error();
     ask.classList.remove('on');
-    document.getElementById('privacy').innerHTML = '<h3>Deletion requested ✓</h3><p class="done">Thank you. Our team will delete this photo from our system.</p><p style="margin-top:6px">It is already hidden from the event album.</p>';
+    document.getElementById('privacy').innerHTML = '<h3>Photo removed ✓</h3><p class="done">Thank you. Your photo has been removed from the event album.</p><p style="margin-top:6px">Pressed it by mistake? Contact Cetak Cetak Photobooth and we can bring it back.</p>';
+    document.querySelectorAll('a.btn.ghost').forEach(a => a.remove()); // album link
   }catch(e){ yes.disabled = false; yes.textContent = 'Try again'; }
 };
 </script></body></html>`);
