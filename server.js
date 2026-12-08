@@ -13,6 +13,11 @@ import archiver from "archiver";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Keep image processing lean so the small Railway server never runs out of memory:
+// one thread per image, no image cache.
+sharp.concurrency(1);
+sharp.cache(false);
+
 // ---------- Settings (set these in Railway "Variables", or a .env-style shell) ----------
 const PORT = process.env.PORT || 3000;
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || ""; // empty = DEMO MODE
@@ -59,7 +64,15 @@ app.use(express.static(path.join(__dirname, "public")));
 app.use("/photos", express.static(PHOTO_DIR, { maxAge: "7d" }));
 
 app.get("/api/health", (req, res) => {
-  res.json({ ok: true, version: 11, demoMode: DEMO_MODE, model: DEMO_MODE ? null : OPENROUTER_MODEL });
+  res.json({
+    ok: true,
+    version: 13,
+    demoMode: DEMO_MODE,
+    model: DEMO_MODE ? null : OPENROUTER_MODEL,
+    uptimeSec: Math.round(process.uptime()), // drops to 0 after any restart or crash
+    memMB: Math.round(process.memoryUsage().rss / 1048576),
+    generating: inFlight,
+  });
 });
 
 // ---------- Booth PIN lock ----------
@@ -120,8 +133,11 @@ app.get("/api/themes", (req, res) => {
   res.json({ themes, demoMode: DEMO_MODE, locked: !boothUnlocked(req) });
 });
 
+let inFlight = 0; // photos being made right now
 app.post("/api/generate", async (req, res) => {
   const started = Date.now();
+  inFlight++;
+  res.on("close", () => inFlight--);
   if (!boothUnlocked(req)) return res.status(401).json({ error: "This booth is locked. Staff: enter the booth PIN.", locked: true });
   try {
     const { image, themeId, people, model } = req.body || {};
@@ -270,7 +286,6 @@ ${sections || `<p class="empty">No photos yet.</p>`}
 
 // Small preview image (made once, then kept). Only 2 are made at a time, so opening a
 // gallery with hundreds of new photos can't use up the server's memory.
-sharp.cache(false);
 let thumbsRunning = 0;
 const thumbQueue = [];
 async function makeThumb(src, thumb) {
@@ -392,7 +407,24 @@ async function urlToBuffer(url) {
 }
 
 // ---------- Image helpers ----------
+// At most 2 photos are processed at the same moment; others wait a second or two.
+let imageJobs = 0;
+const imageQueue = [];
+async function limitImageWork(fn) {
+  if (imageJobs >= 2) await new Promise((r) => imageQueue.push(r));
+  imageJobs++;
+  try {
+    return await fn();
+  } finally {
+    imageJobs--;
+    imageQueue.shift()?.();
+  }
+}
+
 async function applyFrame(buffer) {
+  return limitImageWork(() => applyFrameNow(buffer));
+}
+async function applyFrameNow(buffer) {
   let img = sharp(buffer).rotate().resize({ width: 1200, height: 1800, fit: "cover" });
   if (fs.existsSync(FRAME_PATH)) {
     const frame = await sharp(FRAME_PATH).resize(1200, 1800, { fit: "fill" }).png().toBuffer();
@@ -403,11 +435,14 @@ async function applyFrame(buffer) {
 
 // Demo mode: no API key yet, so we fake a "transformation" to test the whole flow.
 async function demoTransform(imageDataUrl) {
+  await new Promise((r) => setTimeout(r, 2500)); // pretend the AI is thinking
+  return limitImageWork(() => demoTransformNow(imageDataUrl));
+}
+async function demoTransformNow(imageDataUrl) {
   const input = Buffer.from(imageDataUrl.split(",")[1], "base64");
   const base = await sharp(input).rotate().resize(1200, 1800, { fit: "cover" }).modulate({ saturation: 0.6 }).tint({ r: 230, g: 190, b: 140 }).png().toBuffer();
   const label = Buffer.from(`<svg width="1200" height="1800"><rect x="0" y="1620" width="1200" height="180" fill="rgba(0,0,0,0.55)"/>
 <text x="600" y="1730" font-family="sans-serif" font-size="64" font-weight="700" fill="#fff" text-anchor="middle">DEMO MODE – no AI key yet</text></svg>`);
-  await new Promise((r) => setTimeout(r, 2500)); // pretend the AI is thinking
   return sharp(base).composite([{ input: label }]).jpeg().toBuffer();
 }
 
@@ -420,6 +455,28 @@ function friendlyError(err) {
   return "Something went wrong. Please try again.";
 }
 
-app.listen(PORT, () => {
+// ---------- Staying up during events ----------
+// A stray error must never take the booth down mid-event: log it and keep serving.
+process.on("unhandledRejection", (err) => console.error("[unhandledRejection]", err));
+process.on("uncaughtException", (err) => {
+  // After this kind of error Node may be in a bad state, so log it and exit; Railway restarts us in seconds.
+  console.error("[uncaughtException] restarting:", err);
+  process.exit(1);
+});
+
+const server = app.listen(PORT, () => {
   console.log(`CCPB AI Booth running on port ${PORT} ${DEMO_MODE ? "(DEMO MODE – no OPENROUTER_API_KEY set)" : `(model: ${OPENROUTER_MODEL})`}`);
+});
+server.requestTimeout = 200_000; // AI can take a while; don't cut guests off early
+
+// When Railway replaces this copy (a deploy or a variable change), let photos that are being
+// made right now finish (up to 25s) instead of cutting them off.
+process.on("SIGTERM", () => {
+  console.log(`[shutdown] Railway asked us to stop; waiting for ${inFlight} photo(s) in progress`);
+  server.close(() => process.exit(0));
+  const wait = setInterval(() => {
+    if (inFlight === 0) process.exit(0);
+  }, 250);
+  setTimeout(() => process.exit(0), 25_000).unref();
+  wait.unref();
 });
