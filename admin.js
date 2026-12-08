@@ -1,14 +1,17 @@
-// Staff dashboard at /admin (password protected): Photos · Event cover · Looks.
+// Staff dashboard at /admin (password protected): Events · Photos · Looks · Default cover.
 // Browser asks for a username + password. Username can be anything; password = ADMIN_PASSWORD.
+// Also the public event album at /album/<secret link> (only when staff switch sharing on).
 
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import sharp from "sharp";
 import archiver from "archiver";
+import QRCode from "qrcode";
 import {
   PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
+  loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
 } from "./store.js";
 
 const TIME_ZONE = "Asia/Kuala_Lumpur";
@@ -21,22 +24,118 @@ const dayKey = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, ye
 const dayLabel = (d) => new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(d);
 const timeLabel = (d) => new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "numeric", minute: "2-digit", hour12: true }).format(d);
 
+// Photo details are read once and remembered, so big galleries stay quick.
+const metaCache = new Map();
+function readMeta(id) {
+  if (metaCache.has(id)) return metaCache.get(id);
+  let meta = {};
+  try {
+    meta = JSON.parse(fs.readFileSync(path.join(META_DIR, `${id}.json`), "utf8"));
+  } catch {} // older photos (before 8 Dec 2026) have no details file
+  if (!meta.createdAt) meta.createdAt = fs.statSync(path.join(PHOTO_DIR, `${id}.jpg`)).mtime.toISOString();
+  metaCache.set(id, meta);
+  return meta;
+}
+function writeMeta(id, meta) {
+  fs.writeFileSync(path.join(META_DIR, `${id}.json`), JSON.stringify(meta));
+  metaCache.set(id, meta);
+}
+
 // Every saved photo, newest first, with whatever details we have for it.
 function listPhotos() {
+  const eventNames = new Map(loadEvents().map((e) => [e.id, e.name]));
   return fs
     .readdirSync(PHOTO_DIR)
     .filter((f) => /^[a-f0-9]+\.jpg$/.test(f))
     .map((f) => {
       const id = f.slice(0, -4);
-      let meta = {};
-      try {
-        meta = JSON.parse(fs.readFileSync(path.join(META_DIR, `${id}.json`), "utf8"));
-      } catch {} // older photos (before 8 Dec 2026) have no details file
-      const date = meta.createdAt ? new Date(meta.createdAt) : fs.statSync(path.join(PHOTO_DIR, f)).mtime;
-      return { ...meta, id, date, day: dayKey(date) };
+      const meta = readMeta(id);
+      const date = new Date(meta.createdAt);
+      // a photo whose event was deleted counts as "not in an event"
+      const eventId = eventNames.has(meta.eventId) ? meta.eventId : null;
+      return { ...meta, id, date, day: dayKey(date), eventId, eventName: eventId ? eventNames.get(eventId) : "" };
     })
     .sort((a, b) => b.date - a.date);
 }
+const photosOfEvent = (id) => listPhotos().filter((p) => p.eventId === id);
+
+const modelShort = (m) => (m ? String(m).split("/").pop() : "");
+const photoCaption = (p) =>
+  [timeLabel(p.date), p.themeName, p.people ? `${p.people} pax` : "", p.model ? modelShort(p.model) + (p.usedFallback ? " (backup)" : "") : "", p.seconds != null ? `${p.seconds}s` : ""]
+    .filter(Boolean)
+    .join(" · ");
+const eventWhen = (e) => {
+  const { start, end } = eventTimes(e);
+  return `${dayLabel(new Date(start))} · ${timeLabel(new Date(start))} – ${timeLabel(new Date(end))}`;
+};
+
+// ---------- Photo grid + big viewer (used by Photos, each event, and the public album) ----------
+const GRID_CSS = `
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+figure{margin:0;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.08)}
+.open{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
+figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background:#f2f1f2}
+figcaption{padding:8px 10px 2px;font-size:12px;color:#4a4749;line-height:1.4}
+a.dl{display:block;padding:4px 10px 10px;font-size:13px;font-weight:700;color:var(--ink)}
+#lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
+#lb.on{display:flex}
+#lb img{max-width:100%;max-height:78vh;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+#lb .cap{color:#e7e6e7;font-size:14px;margin:12px 0;text-align:center}
+#lb .row{display:flex;gap:10px;align-items:center}
+#lb .nav{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.12);color:#fff;border:0;width:48px;height:64px;border-radius:12px;font-size:30px;cursor:pointer}
+#lb .prev{left:12px} #lb .next{right:12px}
+#lb .close{position:absolute;top:14px;right:16px;background:none;border:0;color:#fff;font-size:30px;cursor:pointer}
+#lb .btn{background:#fff;color:var(--ink)}`;
+
+// One photo card. i = its place in the viewer list.
+const photoCard = (p, i, thumbUrl, caption) =>
+  `<figure><button class="open" data-i="${i}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
+${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}<a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a></figure>`;
+
+// The full-screen viewer: tap a photo, then swipe / arrows to go through them.
+function viewerBlock(items) {
+  return `<div id="lb" role="dialog" aria-modal="true"><button class="close" aria-label="Close">✕</button>
+<button class="nav prev" aria-label="Previous">‹</button><img alt=""><button class="nav next" aria-label="Next">›</button>
+<div class="cap"></div><div class="row"><a class="btn dl2" download>Download</a></div></div>
+<script>
+(function(){
+const photos = ${jsonForScript(items)};
+const lb = document.getElementById('lb'), img = lb.querySelector('img'), cap = lb.querySelector('.cap'), dl = lb.querySelector('.dl2');
+let cur = 0;
+function show(i){ cur = (i + photos.length) % photos.length; const p = photos[cur];
+  img.src = p.src; cap.textContent = (p.caption ? p.caption + '  ' : '') + '(' + (cur + 1) + ' of ' + photos.length + ')'; dl.href = p.src; dl.download = 'cetakcetak-' + p.id + '.jpg';
+  lb.classList.add('on'); }
+function hide(){ lb.classList.remove('on'); img.removeAttribute('src'); }
+document.querySelectorAll('.open').forEach(b => b.onclick = () => show(+b.dataset.i));
+lb.querySelector('.prev').onclick = () => show(cur - 1);
+lb.querySelector('.next').onclick = () => show(cur + 1);
+lb.querySelector('.close').onclick = hide;
+lb.onclick = (e) => { if (e.target === lb) hide(); };
+document.addEventListener('keydown', (e) => { if (!lb.classList.contains('on')) return;
+  if (e.key === 'ArrowLeft') show(cur - 1); else if (e.key === 'ArrowRight') show(cur + 1); else if (e.key === 'Escape') hide(); });
+let x0 = null; lb.addEventListener('touchstart', e => x0 = e.touches[0].clientX, {passive:true});
+lb.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
+  if (Math.abs(dx) > 50) show(cur + (dx < 0 ? 1 : -1)); });
+})();
+</script>`;
+}
+
+// Zip of photos, streamed (never all in memory at once).
+function sendZip(res, photos, fileName) {
+  res.attachment(fileName);
+  const zip = archiver("zip", { store: true }); // JPGs are already compressed
+  zip.on("error", (err) => {
+    console.error("[zip] failed:", err.message);
+    res.destroy(err);
+  });
+  zip.pipe(res);
+  for (const p of photos) {
+    const stamp = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(p.date).replace(/:/g, "");
+    zip.file(path.join(PHOTO_DIR, `${p.id}.jpg`), { name: `${p.day}_${stamp}_${p.id}.jpg` });
+  }
+  zip.finalize();
+}
+const zipName = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "photos";
 
 // ---------- Shared page layout ----------
 function page(title, active, body) {
@@ -69,9 +168,14 @@ textarea{min-height:150px;line-height:1.45;resize:vertical}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
 .msg{font-size:14px;font-weight:700;min-height:20px}
 .msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)}
+.cd{display:inline-block;font-size:13px;font-weight:700;padding:5px 12px;border-radius:999px;background:#efeeef;color:var(--muted)}
+.cd.soon{background:#f4ecdf;color:#8a6a35} .cd.live{background:#e3efe7;color:var(--ok)} .cd.done{background:#efeeef;color:var(--muted)}
+.tag{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:#efeeef;color:var(--muted)}
+.tag.on{background:#e3efe7;color:var(--ok)}
+${GRID_CSS}
 </style></head><body><div class="wrap">
 <div class="top"><div class="brand">Cetak Cetak · Dashboard</div>
-<nav>${tab("/admin", "Photos", "photos")}${tab("/admin/cover", "Event cover", "cover")}${tab("/admin/looks", "Looks", "looks")}</nav></div>
+<nav>${tab("/admin/events", "Events", "events")}${tab("/admin", "Photos", "photos")}${tab("/admin/looks", "Looks", "looks")}${tab("/admin/cover", "Default cover", "cover")}</nav></div>
 ${body}
 </div>
 <script>
@@ -86,6 +190,15 @@ async function send(url, data, msgEl){
     return d;
   }catch(e){ if (msgEl){ msgEl.className = 'msg bad'; msgEl.textContent = e.message; } throw e; }
 }
+// Countdowns: any element with data-start / data-end (milliseconds) shows how long is left.
+function dur(ms){ const m = Math.max(1, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), mm = m % 60;
+  return d ? d + ' day' + (d > 1 ? 's' : '') + (h ? ' ' + h + ' h' : '') : h ? h + ' h' + (mm ? ' ' + mm + ' min' : '') : mm + ' min'; }
+function tick(){ const n = Date.now();
+  document.querySelectorAll('[data-start]').forEach(el => { const s = +el.dataset.start, e = +el.dataset.end;
+    if (n < s){ el.textContent = 'Starts in ' + dur(s - n); el.className = 'cd soon'; }
+    else if (n < e){ el.textContent = 'Live now · ' + dur(e - n) + ' left'; el.className = 'cd live'; }
+    else { el.textContent = 'Ended'; el.className = 'cd done'; } }); }
+tick(); setInterval(tick, 30000);
 </script>
 </body></html>`;
 }
@@ -98,26 +211,15 @@ function photosPage(req) {
   const photos = all.slice((pageNo - 1) * PHOTOS_PER_PAGE, pageNo * PHOTOS_PER_PAGE);
   const perDay = new Map();
   for (const p of all) perDay.set(p.day, (perDay.get(p.day) || 0) + 1);
-
-  const modelShort = (m) => (m ? String(m).split("/").pop() : "");
-  const caption = (p) =>
-    [timeLabel(p.date), p.themeName, p.people ? `${p.people} pax` : "", p.model ? modelShort(p.model) + (p.usedFallback ? " (backup)" : "") : "", p.seconds != null ? `${p.seconds}s` : ""]
-      .filter(Boolean)
-      .join(" · ");
+  const caption = (p) => [p.eventName, photoCaption(p)].filter(Boolean).join(" · ");
 
   const days = new Map();
   photos.forEach((p, i) => (days.get(p.day) || days.set(p.day, []).get(p.day)).push({ ...p, i }));
   const sections = [...days.entries()]
     .map(([day, list]) => {
-      const cards = list
-        .map(
-          (p) => `<figure><button class="open" data-i="${p.i}" aria-label="View photo"><img loading="lazy" src="/admin/thumb/${p.id}" alt=""></button>
-<figcaption>${escapeHtml(caption(p))}</figcaption><a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a></figure>`
-        )
-        .join("");
       const n = perDay.get(day);
       return `<section><div class="dayhead"><h2>${escapeHtml(dayLabel(list[0].date))}</h2><span class="muted">${n} photo${n === 1 ? "" : "s"}</span>
-<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a></div><div class="grid">${cards}</div></section>`;
+<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a></div><div class="grid">${list.map((p) => photoCard(p, p.i, `/admin/thumb/${p.id}`, caption(p))).join("")}</div></section>`;
     })
     .join("");
 
@@ -126,7 +228,6 @@ function photosPage(req) {
       ? `<div class="pager">${pageNo > 1 ? `<a class="btn ghost" href="/admin?page=${pageNo - 1}">‹ Newer</a>` : ""}
 <span class="muted">Page ${pageNo} of ${pages}</span>${pageNo < pages ? `<a class="btn ghost" href="/admin?page=${pageNo + 1}">Older ›</a>` : ""}</div>`
       : "";
-  const viewer = photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: `${dayLabel(p.date)} · ${caption(p)}` }));
 
   return page(
     "Photos",
@@ -135,60 +236,23 @@ function photosPage(req) {
 .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
 .dayhead{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:28px 0 12px;padding-top:16px;border-top:1px solid var(--line)}
 .dayhead .btn{margin-left:auto}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
-figure{margin:0;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.08)}
-.open{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
-figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background:#f2f1f2}
-figcaption{padding:8px 10px 2px;font-size:12px;color:#4a4749;line-height:1.4}
-a.dl{display:block;padding:4px 10px 10px;font-size:13px;font-weight:700;color:var(--ink)}
 .pager{display:flex;align-items:center;justify-content:center;gap:16px;margin:30px 0}
 .empty{margin-top:40px;text-align:center}
-#lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
-#lb.on{display:flex}
-#lb img{max-width:100%;max-height:78vh;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
-#lb .cap{color:#e7e6e7;font-size:14px;margin:12px 0;text-align:center}
-#lb .row{display:flex;gap:10px;align-items:center}
-#lb .nav{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.12);color:#fff;border:0;width:48px;height:64px;border-radius:12px;font-size:30px;cursor:pointer}
-#lb .prev{left:12px} #lb .next{right:12px}
-#lb .close{position:absolute;top:14px;right:16px;background:none;border:0;color:#fff;font-size:30px;cursor:pointer}
-#lb .btn{background:#fff;color:var(--ink)}
 </style>
 <div class="head"><div><h1>Photos</h1><span class="muted">${all.length} photos in total · Malaysia time · tap a photo to view it large</span></div>
 ${all.length ? `<a class="btn ghost" href="/admin/zip">Download everything (zip)</a>` : ""}</div>
 ${sections || `<p class="empty muted">No photos yet.</p>`}
 ${pager}
-<div id="lb" role="dialog" aria-modal="true"><button class="close" aria-label="Close">✕</button>
-<button class="nav prev" aria-label="Previous">‹</button><img alt=""><button class="nav next" aria-label="Next">›</button>
-<div class="cap"></div><div class="row"><a class="btn dl2" download>Download</a></div></div>
-<script>
-const photos = ${jsonForScript(viewer)};
-const lb = document.getElementById('lb'), img = lb.querySelector('img'), cap = lb.querySelector('.cap'), dl = lb.querySelector('.dl2');
-let cur = 0;
-function show(i){ cur = (i + photos.length) % photos.length; const p = photos[cur];
-  img.src = p.src; cap.textContent = p.caption + '  (' + (cur + 1) + ' of ' + photos.length + ')'; dl.href = p.src; dl.download = 'cetakcetak-' + p.id + '.jpg';
-  lb.classList.add('on'); }
-function hide(){ lb.classList.remove('on'); img.removeAttribute('src'); }
-document.querySelectorAll('.open').forEach(b => b.onclick = () => show(+b.dataset.i));
-lb.querySelector('.prev').onclick = () => show(cur - 1);
-lb.querySelector('.next').onclick = () => show(cur + 1);
-lb.querySelector('.close').onclick = hide;
-lb.onclick = (e) => { if (e.target === lb) hide(); };
-document.addEventListener('keydown', (e) => { if (!lb.classList.contains('on')) return;
-  if (e.key === 'ArrowLeft') show(cur - 1); else if (e.key === 'ArrowRight') show(cur + 1); else if (e.key === 'Escape') hide(); });
-let x0 = null; lb.addEventListener('touchstart', e => x0 = e.touches[0].clientX, {passive:true});
-lb.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
-  if (Math.abs(dx) > 50) show(cur + (dx < 0 ? 1 : -1)); });
-</script>`
+${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: `${dayLabel(p.date)} · ${caption(p)}` })))}`
   );
 }
 
-// ---------- Event cover tab ----------
-function coverPage() {
-  const c = loadSettings().cover;
+// ---------- Cover editor (default cover, and each event's own cover) ----------
+function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) {
   const imgUrl = c.image ? `/cover/${c.image}` : "";
   return page(
-    "Event cover",
-    "cover",
+    heading,
+    active,
     `<style>
 .cols{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:28px;align-items:start}
 @media (max-width:760px){.cols{grid-template-columns:1fr}}
@@ -208,7 +272,7 @@ function coverPage() {
 .actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:20px}
 .file{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 </style>
-<h1>Event cover</h1><p class="muted">The first screen guests see. Changes show on the booth from the next guest, with no reload needed.</p>
+${back}<h1>${escapeHtml(heading)}</h1><p class="muted">${intro}</p>
 <div class="cols">
 <div><div id="pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
 <div class="shade"></div><div class="txt"><div class="eb" id="pvTop"></div><div class="ti" id="pvTitle"></div><div class="tg" id="pvTag"></div><div class="bt" id="pvBtn"></div></div></div>
@@ -258,7 +322,7 @@ $('reset').onclick = () => fill({ ...defaults, textStyle: style() });
 $('save').onclick = async () => {
   $('save').disabled = true;
   try{
-    await send('/admin/api/cover', { topLine: $('topLine').value, title: $('title').value, tagline: $('tagline').value,
+    await send(${jsonForScript(saveUrl)}, { topLine: $('topLine').value, title: $('title').value, tagline: $('tagline').value,
       buttonText: $('buttonText').value, textStyle: style(), image: newImage || undefined, removeImage }, $('msg'));
     newImage = null; removeImage = false; $('file').value = '';
   }catch(e){} finally{ $('save').disabled = false; }
@@ -336,6 +400,180 @@ document.getElementById('add').onclick = async () => {
   );
 }
 
+// ---------- Events tab ----------
+const countdown = (e) => {
+  const { start, end } = eventTimes(e);
+  return `<span class="cd" data-start="${start}" data-end="${end}"></span>`;
+};
+
+function eventsPage() {
+  const now = Date.now();
+  const onBooth = boothEvent();
+  const counts = new Map();
+  for (const p of listPhotos()) if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
+  const events = loadEvents().map((e) => ({ ...e, t: eventTimes(e) }));
+  const coming = events.filter((e) => e.t.end > now).sort((a, b) => a.t.start - b.t.start);
+  const past = events.filter((e) => e.t.end <= now).sort((a, b) => b.t.start - a.t.start);
+  const card = (e) => {
+    const n = counts.get(e.id) || 0;
+    return `<a class="panel ev" href="/admin/events/${e.id}">
+<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}${onBooth?.id === e.id ? `<span class="tag on">On the booth now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}</div>
+<div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
+<div class="muted">${n} photo${n === 1 ? "" : "s"}</div></a>`;
+  };
+  return page(
+    "Events",
+    "events",
+    `<style>
+.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:8px}
+.ev{display:block;text-decoration:none;color:inherit;margin-bottom:12px}
+.ev:hover{box-shadow:0 6px 20px rgba(0,0,0,.12)}
+.evtop{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:6px}
+h3{font:700 13px "DM Sans",sans-serif;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:26px 0 10px}
+.note{background:#fff;border-radius:12px;padding:12px 16px;font-size:14px;color:#4a4749;margin:14px 0}
+</style>
+<div class="head"><div><h1>Events</h1><span class="muted">Each event has its own cover, photos and shareable album.</span></div>
+<a class="btn" href="/admin/events/new">+ New event</a></div>
+<div class="note">The booth switches to an event by itself, from <b>3 hours before</b> it starts until <b>3 hours after</b> it ends. In that time it shows the event's cover and puts new photos in the event.
+Right now the booth is showing: <b>${onBooth ? escapeHtml(onBooth.name) : "the default cover (no event)"}</b>.</div>
+<h3>Coming up &amp; live</h3>${coming.map(card).join("") || `<p class="muted">No upcoming events. Press “+ New event”.</p>`}
+${past.length ? `<h3>Past</h3>${past.map(card).join("")}` : ""}`
+  );
+}
+
+// Form fields shared by "new event" and "edit event"
+function eventForm(e = {}) {
+  const v = (k) => escapeHtml(e[k] || "");
+  return `<label for="name">Event name <small>– e.g. “Majlis Aiman &amp; Sofea” or “Petronas Family Day”</small></label><input type="text" id="name" maxlength="80" value="${v("name")}">
+<div class="three"><div><label for="date">Date</label><input type="date" id="date" value="${v("date")}"></div>
+<div><label for="start">Starts</label><input type="time" id="start" value="${v("start")}"></div>
+<div><label for="end">Ends</label><input type="time" id="end" value="${v("end")}"></div></div>
+<label for="location">Location <small>– venue / hall</small></label><input type="text" id="location" maxlength="150" value="${v("location")}">
+<label for="notes">Notes for staff <small>– only you see this (contact person, package, etc.)</small></label><textarea id="notes" maxlength="1000" style="min-height:80px">${v("notes")}</textarea>`;
+}
+const EVENT_FORM_CSS = `.three{display:grid;grid-template-columns:2fr 1fr 1fr;gap:0 14px}
+@media (max-width:640px){.three{grid-template-columns:1fr 1fr}.three>div:first-child{grid-column:1/-1}}
+input[type=date],input[type=time]{width:100%;padding:9px 12px;border:1.5px solid var(--line);border-radius:10px;font:15px "DM Sans",sans-serif;color:var(--ink);background:#fff}
+.actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:18px}`;
+const EVENT_FORM_JS = `const $ = (id) => document.getElementById(id);
+const formData = () => ({ name: $('name').value, date: $('date').value, start: $('start').value, end: $('end').value, location: $('location').value, notes: $('notes').value });`;
+
+function newEventPage() {
+  return page(
+    "New event",
+    "events",
+    `<style>${EVENT_FORM_CSS}</style><a class="muted" href="/admin/events">‹ All events</a><h1>New event</h1>
+<div class="panel" style="max-width:720px">${eventForm()}
+<div class="actions"><button class="btn" id="save">Create event</button><span class="msg" id="msg"></span></div></div>
+<script>${EVENT_FORM_JS}
+$('save').onclick = async () => { $('save').disabled = true;
+  try{ const d = await send('/admin/api/events', formData(), $('msg')); location.href = '/admin/events/' + d.id; }catch(e){ $('save').disabled = false; } };
+</script>`
+  );
+}
+
+async function eventPage(e, base) {
+  const photos = photosOfEvent(e.id);
+  const onBooth = boothEvent()?.id === e.id;
+  const pinned = loadSettings().pinnedEventId === e.id;
+  const albumUrl = `${base}/album/${e.albumToken}`;
+  const qr = e.albumOn ? await QRCode.toDataURL(albumUrl, { margin: 1, width: 360 }) : "";
+  const { start, end } = eventTimes(e);
+  const autoFrom = new Date(start - BOOTH_EARLY_MS), autoTo = new Date(end + BOOTH_LATE_MS);
+  const loose = listPhotos().filter((p) => !p.eventId && (p.day === e.date || (p.date >= autoFrom && p.date <= autoTo)));
+
+  const boothNote = onBooth
+    ? `<b>On the booth now</b>${pinned ? " (you picked it)" : " (automatic – it's event time)"}. New photos go into this event.`
+    : `The booth switches to this event by itself from ${escapeHtml(dayLabel(autoFrom))} ${escapeHtml(timeLabel(autoFrom))}.`;
+
+  return page(
+    e.name,
+    "events",
+    `<style>${EVENT_FORM_CSS}
+.evhead{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:6px 0 4px}
+.evhead h1{margin:0}
+.cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start;margin-top:18px}
+@media (max-width:860px){.cols{grid-template-columns:1fr}}
+.panel h2{margin-bottom:6px}
+.side .panel{margin-bottom:20px}
+.linkbox{display:flex;gap:8px;margin:10px 0}
+.linkbox input{flex:1;font-size:13px}
+.qr{display:block;width:160px;margin:10px 0;border-radius:8px}
+.switch{display:flex;gap:8px;align-items:center;font-weight:700;margin:8px 0}
+.switch input{width:20px;height:20px}
+.photoshead{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:30px 0 12px;padding-top:16px;border-top:1px solid var(--line)}
+.photoshead .btn{margin-left:auto}
+.loose{background:#f4ecdf;border-radius:12px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;font-size:14px}
+</style>
+<a class="muted" href="/admin/events">‹ All events</a>
+<div class="evhead"><h1>${escapeHtml(e.name)}</h1>${countdown(e)}</div>
+<div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
+<div class="cols">
+<div class="panel"><h2>Event details</h2>${eventForm(e)}
+<div class="actions"><button class="btn" id="save">Save details</button><span class="msg" id="msg"></span><span style="flex:1"></span><button class="btn danger" id="del">Delete event</button></div></div>
+<div class="side">
+<div class="panel"><h2>Booth</h2><p style="margin:4px 0 12px;font-size:14px">${boothNote}</p>
+<div class="actions" style="margin-top:0">${pinned ? `<button class="btn ghost" id="unpin">Stop using it now</button>` : onBooth ? "" : `<button class="btn ghost" id="pin">Use on booth now</button>`}
+<a class="btn" href="/admin/events/${e.id}/cover">Edit event cover</a><span class="msg" id="bmsg"></span></div></div>
+<div class="panel"><h2>Shareable album</h2>
+<p class="muted" style="margin:4px 0">A web page with all this event's photos, for the client or guests. Anyone with the link can see and download them.</p>
+<label class="switch"><input type="checkbox" id="albumOn" ${e.albumOn ? "checked" : ""}> Share album by link</label>
+${e.albumOn ? `<div class="linkbox"><input type="text" id="albumUrl" readonly value="${escapeHtml(albumUrl)}"><button class="btn ghost" id="copy">Copy</button></div>
+<a class="btn ghost" href="${escapeHtml(albumUrl)}" target="_blank" rel="noopener">Open album</a>
+<img class="qr" src="${qr}" alt="QR code for the album"><p class="muted" style="margin:0">Scan to open. Right-click / press and hold to save the QR.</p>
+<p style="margin:14px 0 0"><button class="btn danger" id="newlink">Make a new link</button></p><p class="muted" style="margin:6px 0 0">The old link stops working.</p>` : ""}
+<span class="msg" id="amsg"></span></div>
+</div></div>
+<div class="photoshead"><h2>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"}</span>
+${photos.length ? `<a class="btn" href="/admin/events/${e.id}/zip">Download all (zip)</a>` : ""}</div>
+${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
+${photos.length ? `<div class="grid">${photos.map((p, i) => photoCard(p, i, `/admin/thumb/${p.id}`, photoCaption(p))).join("")}</div>` : `<p class="muted">No photos yet. Photos taken on the booth during the event appear here.</p>`}
+${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: photoCaption(p) })))}
+<script>${EVENT_FORM_JS}
+const api = '/admin/api/events/${e.id}';
+$('save').onclick = async () => { $('save').disabled = true; try{ await send(api, formData(), $('msg')); setTimeout(() => location.reload(), 600); }catch(e){} finally{ $('save').disabled = false; } };
+$('del').onclick = async () => { if (!confirm('Delete this event? Its photos are kept (they move to “not in any event”), but the album link stops working.')) return;
+  try{ await send(api + '/delete', {}, $('msg')); location.href = '/admin/events'; }catch(e){} };
+for (const [id, on] of [['pin', true], ['unpin', false]]) if ($(id)) $(id).onclick = async () => { try{ await send(api + '/booth', { on }, $('bmsg')); location.reload(); }catch(e){} };
+$('albumOn').onchange = async () => { try{ await send(api + '/album', { on: $('albumOn').checked }, $('amsg')); location.reload(); }catch(e){ $('albumOn').checked = !$('albumOn').checked; } };
+if ($('copy')) $('copy').onclick = async () => { try{ await navigator.clipboard.writeText($('albumUrl').value); $('copy').textContent = 'Copied ✓'; }catch(e){ $('albumUrl').select(); } };
+if ($('newlink')) $('newlink').onclick = async () => { if (!confirm('Make a new album link? The old link will stop working for everyone who has it.')) return;
+  try{ await send(api + '/album', { newLink: true }, $('amsg')); location.reload(); }catch(e){} };
+if ($('claim')) $('claim').onclick = async () => { try{ await send(api + '/claim', {}, $('cmsg')); location.reload(); }catch(e){} };
+</script>`
+  );
+}
+
+// ---------- Public album (/album/<secret>) ----------
+function albumPage(e, photos) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(e.name)} · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@500;600&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1d1b1c;--muted:#6d6a6c}
+*{box-sizing:border-box}
+body{margin:0;background:#E7E6E7;color:var(--ink);font-family:"DM Sans",system-ui,sans-serif;padding:0 16px 60px}
+.wrap{max-width:1100px;margin:0 auto}
+header{text-align:center;padding:44px 0 26px}
+.eb{letter-spacing:.3em;text-transform:uppercase;font-size:11px;color:var(--muted)}
+h1{font-family:"Crimson Pro",serif;font-weight:600;font-size:clamp(34px,7vw,56px);line-height:1.05;margin:10px 0 8px}
+.sub{font-family:"Crimson Pro",serif;font-style:italic;font-size:18px;color:var(--muted)}
+.btn{display:inline-block;margin-top:20px;padding:12px 26px;background:var(--ink);color:#fff;border-radius:999px;text-decoration:none;font-weight:700;font-size:14px}
+.count{font-size:13px;color:var(--muted);margin-top:10px}
+footer{text-align:center;color:var(--muted);font-size:13px;margin-top:40px}
+${GRID_CSS}
+.grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+</style></head><body><div class="wrap">
+<header><div class="eb">Cetak Cetak Photobooth</div><h1>${escapeHtml(e.name)}</h1>
+<div class="sub">${escapeHtml(dayLabel(new Date(eventTimes(e).start)))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
+${photos.length ? `<a class="btn" href="/album/${e.albumToken}/zip">Download all photos</a><div class="count">${photos.length} photo${photos.length === 1 ? "" : "s"} · tap a photo to view it large</div>` : `<p class="count">Photos will appear here during the event.</p>`}
+</header>
+<div class="grid">${photos.map((p, i) => photoCard(p, i, `/album/${e.albumToken}/thumb/${p.id}`, "")).join("")}</div>
+<footer>Cetak Cetak Photobooth · cetakcetakphotobooth.com</footer></div>
+${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: "" })))}
+</body></html>`;
+}
+
 // ---------- Checks for the save buttons ----------
 const text = (v, max) => String(v ?? "").replace(/\r/g, "").trim().slice(0, max);
 
@@ -352,6 +590,50 @@ function validateLook(body) {
   return { look };
 }
 
+function validateEvent(body) {
+  const ev = {
+    name: text(body.name, 80),
+    date: String(body.date || ""),
+    start: String(body.start || ""),
+    end: String(body.end || ""),
+    location: text(body.location, 150),
+    notes: text(body.notes, 1000),
+  };
+  if (!ev.name) return { error: "Please give the event a name." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ev.date) || isNaN(Date.parse(ev.date))) return { error: "Please pick the event date." };
+  if (!/^\d{2}:\d{2}$/.test(ev.start) || !/^\d{2}:\d{2}$/.test(ev.end)) return { error: "Please fill in the start and end time." };
+  if (ev.start === ev.end) return { error: "Start and end time can't be the same." };
+  return { ev };
+}
+
+// Turn what the cover form sent into a saved cover (new photo is checked + resized by sharp).
+async function buildCover(b, old) {
+  const cover = {
+    ...old,
+    topLine: text(b.topLine, 60),
+    title: text(b.title, 80) || DEFAULT_COVER.title,
+    tagline: text(b.tagline, 100),
+    buttonText: text(b.buttonText, 30) || DEFAULT_COVER.buttonText,
+    textStyle: b.textStyle === "light" ? "light" : "dark",
+  };
+  if (typeof b.image === "string" && b.image.startsWith("data:image/")) {
+    const input = Buffer.from(b.image.split(",")[1] || "", "base64");
+    const name = `cover-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.jpg`;
+    // Re-save through sharp: checks it is a real image, fixes rotation, keeps it a sensible size.
+    await sharp(input).rotate().resize({ width: 1440, height: 2560, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toFile(path.join(ASSET_DIR, name));
+    cover.image = name;
+  } else if (b.removeImage) {
+    cover.image = null;
+  }
+  return cover;
+}
+
+// Delete cover photos nothing uses any more (default cover + every event's cover are kept).
+function tidyCovers() {
+  const keep = new Set([loadSettings().cover.image, ...loadEvents().map((e) => e.cover?.image)].filter(Boolean));
+  for (const f of fs.readdirSync(ASSET_DIR)) if (f.startsWith("cover-") && !keep.has(f)) fs.rmSync(path.join(ASSET_DIR, f), { force: true });
+}
+
 // Only accept saves sent by our own dashboard page (blocks other websites from posting with your login).
 function sameSiteJson(req, res, next) {
   if (!req.is("application/json")) return res.status(415).json({ error: "Please use the dashboard to save." });
@@ -361,7 +643,7 @@ function sameSiteJson(req, res, next) {
 }
 
 // ---------- Mount everything ----------
-export function mountAdmin(app, { adminPassword, baseRules }) {
+export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
   app.use("/admin", (req, res, next) => {
     if (!adminPassword) {
       return res.status(503).send("Dashboard is switched off. Add ADMIN_PASSWORD in Railway → Variables, then Deploy.");
@@ -379,7 +661,163 @@ export function mountAdmin(app, { adminPassword, baseRules }) {
   });
 
   app.get("/admin", (req, res) => res.send(photosPage(req)));
-  app.get("/admin/cover", (req, res) => res.send(coverPage()));
+  app.get("/admin/cover", (req, res) =>
+    res.send(
+      coverPage(loadSettings().cover, {
+        heading: "Default cover",
+        intro: "The start screen when no event is on. Each event can have its own cover (Events → pick an event → Edit event cover). Changes show from the next guest.",
+        saveUrl: "/admin/api/cover",
+      })
+    )
+  );
+
+  // ----- Events -----
+  const base = (req) => publicUrl || `${req.protocol}://${req.get("host")}`;
+  const findEvent = (id) => loadEvents().find((e) => e.id === id);
+  app.get("/admin/events", (req, res) => res.send(eventsPage()));
+  app.get("/admin/events/new", (req, res) => res.send(newEventPage()));
+  app.get("/admin/events/:id", async (req, res, next) => {
+    const e = findEvent(req.params.id);
+    if (!e) return res.status(404).send(page("Not found", "events", `<h1>Event not found</h1><a href="/admin/events">‹ All events</a>`));
+    try {
+      res.send(await eventPage(e, base(req)));
+    } catch (err) {
+      next(err);
+    }
+  });
+  app.get("/admin/events/:id/cover", (req, res) => {
+    const e = findEvent(req.params.id);
+    if (!e) return res.status(404).send("Event not found.");
+    res.send(
+      coverPage({ ...DEFAULT_COVER, ...e.cover }, {
+        heading: `Cover – ${e.name}`,
+        intro: "The start screen guests see during this event. Changes show from the next guest.",
+        saveUrl: `/admin/api/events/${e.id}/cover`,
+        active: "events",
+        back: `<a class="muted" href="/admin/events/${e.id}">‹ Back to ${escapeHtml(e.name)}</a>`,
+      })
+    );
+  });
+  app.get("/admin/events/:id/zip", (req, res) => {
+    const e = findEvent(req.params.id);
+    const photos = e ? photosOfEvent(e.id) : [];
+    if (!photos.length) return res.status(404).send("No photos for this event.");
+    sendZip(res, photos, `${zipName(e.name)}-${e.date}.zip`);
+  });
+
+  // Change one event, safely (load → change → save)
+  function updateEvent(id, res, change) {
+    const events = loadEvents();
+    const e = events.find((x) => x.id === id);
+    if (!e) {
+      res.status(404).json({ error: "That event no longer exists. Reload the page." });
+      return null;
+    }
+    change(e, events);
+    saveEvents(events);
+    return e;
+  }
+
+  app.post("/admin/api/events", sameSiteJson, (req, res) => {
+    const { ev, error } = validateEvent(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const nice = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(new Date(ev.date)).replace(/\//g, ".");
+    const e = {
+      id: newEventId(),
+      ...ev,
+      albumOn: false,
+      albumToken: newAlbumToken(),
+      cover: { ...loadSettings().cover, topLine: "Cetak Cetak Photobooth", title: ev.name, tagline: nice },
+      createdAt: new Date().toISOString(),
+    };
+    saveEvents([...loadEvents(), e]);
+    console.log(`[admin] event created: ${e.id} ${e.date}`);
+    res.json({ ok: true, id: e.id });
+  });
+
+  app.post("/admin/api/events/:id", sameSiteJson, (req, res) => {
+    const { ev, error } = validateEvent(req.body || {});
+    if (error) return res.status(400).json({ error });
+    if (updateEvent(req.params.id, res, (e) => Object.assign(e, ev))) res.json({ ok: true, message: "Saved ✓" });
+  });
+
+  app.post("/admin/api/events/:id/delete", sameSiteJson, (req, res) => {
+    const events = loadEvents();
+    if (!events.some((e) => e.id === req.params.id)) return res.status(404).json({ error: "That event no longer exists." });
+    saveEvents(events.filter((e) => e.id !== req.params.id));
+    const settings = loadSettings();
+    if (settings.pinnedEventId === req.params.id) saveSettings({ ...settings, pinnedEventId: null });
+    tidyCovers();
+    console.log(`[admin] event deleted: ${req.params.id}`);
+    res.json({ ok: true });
+  });
+
+  // "Use on booth now" / "Stop using it now"
+  app.post("/admin/api/events/:id/booth", sameSiteJson, (req, res) => {
+    if (!findEvent(req.params.id)) return res.status(404).json({ error: "That event no longer exists." });
+    const settings = loadSettings();
+    const on = req.body?.on === true;
+    saveSettings({ ...settings, pinnedEventId: on ? req.params.id : settings.pinnedEventId === req.params.id ? null : settings.pinnedEventId });
+    console.log(`[admin] booth event ${on ? "set to" : "released from"} ${req.params.id}`);
+    res.json({ ok: true, message: on ? "The booth uses this event from the next guest." : "Done." });
+  });
+
+  app.post("/admin/api/events/:id/album", sameSiteJson, (req, res) => {
+    const b = req.body || {};
+    const e = updateEvent(req.params.id, res, (e) => {
+      if (typeof b.on === "boolean") e.albumOn = b.on;
+      if (b.newLink) e.albumToken = newAlbumToken();
+    });
+    if (e) res.json({ ok: true, message: e.albumOn ? "Album is shared." : "Album link switched off." });
+  });
+
+  app.post("/admin/api/events/:id/cover", sameSiteJson, async (req, res) => {
+    const e = findEvent(req.params.id);
+    if (!e) return res.status(404).json({ error: "That event no longer exists." });
+    try {
+      const cover = await buildCover(req.body || {}, { ...DEFAULT_COVER, ...e.cover });
+      if (!updateEvent(e.id, res, (x) => (x.cover = cover))) return;
+      tidyCovers();
+      res.json({ ok: true, message: "Saved ✓ – the booth shows it during this event." });
+    } catch (err) {
+      console.error("[admin] event cover save failed:", err.message);
+      res.status(400).json({ error: "Could not save that photo. Try a different JPG or PNG." });
+    }
+  });
+
+  // Put photos from the event day that aren't in any event into this event
+  app.post("/admin/api/events/:id/claim", sameSiteJson, (req, res) => {
+    const e = findEvent(req.params.id);
+    if (!e) return res.status(404).json({ error: "That event no longer exists." });
+    const { start, end } = eventTimes(e);
+    const loose = listPhotos().filter((p) => !p.eventId && (p.day === e.date || (+p.date >= start - BOOTH_EARLY_MS && +p.date <= end + BOOTH_LATE_MS)));
+    for (const p of loose) writeMeta(p.id, { ...readMeta(p.id), id: p.id, eventId: e.id });
+    console.log(`[admin] ${loose.length} photos added to event ${e.id}`);
+    res.json({ ok: true, message: `Added ${loose.length} photo${loose.length === 1 ? "" : "s"} ✓` });
+  });
+
+  // ----- Public album (anyone with the secret link, only while sharing is on) -----
+  const sharedEvent = (token) => loadEvents().find((e) => e.albumOn && e.albumToken && e.albumToken === String(token));
+  const notShared = (res) => res.status(404).send("This album isn't shared (the link may have been changed). Please ask Cetak Cetak Photobooth for a new link.");
+  app.get("/album/:token", (req, res) => {
+    const e = sharedEvent(req.params.token);
+    if (!e) return notShared(res);
+    res.set("Cache-Control", "no-store");
+    res.send(albumPage(e, photosOfEvent(e.id)));
+  });
+  app.get("/album/:token/zip", (req, res) => {
+    const e = sharedEvent(req.params.token);
+    if (!e) return notShared(res);
+    const photos = photosOfEvent(e.id);
+    if (!photos.length) return res.status(404).send("No photos yet.");
+    sendZip(res, photos, `${zipName(e.name)}.zip`);
+  });
+  app.get("/album/:token/thumb/:id", (req, res) => {
+    const e = sharedEvent(req.params.token);
+    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+    if (!e || !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`)) || readMeta(id).eventId !== e.id) return res.status(404).end();
+    serveThumb(id, res);
+  });
   app.get("/admin/looks", (req, res) => res.send(looksPage(baseRules)));
 
   // Small preview image (made once, then kept). Only 2 are made at a time, so opening a
@@ -396,8 +834,8 @@ export function mountAdmin(app, { adminPassword, baseRules }) {
       thumbQueue.shift()?.();
     }
   }
-  app.get("/admin/thumb/:id", async (req, res) => {
-    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+  app.get("/admin/thumb/:id", (req, res) => serveThumb(String(req.params.id).replace(/[^a-f0-9]/g, ""), res));
+  async function serveThumb(id, res) {
     const src = path.join(PHOTO_DIR, `${id}.jpg`);
     const thumb = path.join(THUMB_DIR, `${id}.jpg`);
     try {
@@ -409,53 +847,24 @@ export function mountAdmin(app, { adminPassword, baseRules }) {
       console.error("[thumb] failed:", err.message);
       res.status(500).end();
     }
-  });
+  }
 
   // Zip of one day's photos (?day=2026-12-08), or every photo if no day is given
   app.get("/admin/zip", (req, res) => {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || "")) ? String(req.query.day) : null;
     const photos = listPhotos().filter((p) => !day || p.day === day);
     if (!photos.length) return res.status(404).send("No photos for that day.");
-    res.attachment(`cetakcetak-${day || "all"}.zip`);
-    const zip = archiver("zip", { store: true }); // JPGs are already compressed
-    zip.on("error", (err) => {
-      console.error("[zip] failed:", err.message);
-      res.destroy(err);
-    });
-    zip.pipe(res);
-    for (const p of photos) {
-      const stamp = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(p.date).replace(/:/g, "");
-      zip.file(path.join(PHOTO_DIR, `${p.id}.jpg`), { name: `${p.day}_${stamp}_${p.id}.jpg` });
-    }
-    zip.finalize();
+    sendZip(res, photos, `cetakcetak-${day || "all"}.zip`);
   });
 
   // Save the event cover
   app.post("/admin/api/cover", sameSiteJson, async (req, res) => {
     try {
-      const b = req.body || {};
       const settings = loadSettings();
-      const cover = {
-        ...settings.cover,
-        topLine: text(b.topLine, 60),
-        title: text(b.title, 80) || DEFAULT_COVER.title,
-        tagline: text(b.tagline, 100),
-        buttonText: text(b.buttonText, 30) || DEFAULT_COVER.buttonText,
-        textStyle: b.textStyle === "light" ? "light" : "dark",
-      };
-      if (typeof b.image === "string" && b.image.startsWith("data:image/")) {
-        const input = Buffer.from(b.image.split(",")[1] || "", "base64");
-        const name = `cover-${Date.now()}.jpg`;
-        // Re-save through sharp: checks it is a real image, fixes rotation, keeps it a sensible size.
-        await sharp(input).rotate().resize({ width: 1440, height: 2560, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toFile(path.join(ASSET_DIR, name));
-        cover.image = name;
-      } else if (b.removeImage) {
-        cover.image = null;
-      }
+      const cover = await buildCover(req.body || {}, settings.cover);
       saveSettings({ ...settings, cover });
-      // tidy up old cover photos
-      for (const f of fs.readdirSync(ASSET_DIR)) if (f.startsWith("cover-") && f !== cover.image) fs.rmSync(path.join(ASSET_DIR, f), { force: true });
-      console.log(`[admin] cover saved${cover.image ? " with photo" : ""}`);
+      tidyCovers();
+      console.log(`[admin] default cover saved${cover.image ? " with photo" : ""}`);
       res.json({ ok: true, message: "Saved ✓ – the booth shows it from the next guest." });
     } catch (err) {
       console.error("[admin] cover save failed:", err.message);

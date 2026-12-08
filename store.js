@@ -59,3 +59,51 @@ export function loadSettings() {
   return { ...saved, cover: { ...DEFAULT_COVER, ...(saved.cover || {}) } };
 }
 export const saveSettings = (settings) => writeJsonSafely(SETTINGS_FILE, settings);
+
+// ---------- Events ----------
+// Each event: { id, name, date "YYYY-MM-DD", start "HH:MM", end "HH:MM", location, notes,
+//   albumOn, albumToken, cover: {...same fields as DEFAULT_COVER}, createdAt }
+// Times are Malaysia time. An end time earlier than the start means it ends after midnight.
+const EVENTS_FILE = path.join(DATA_DIR, "events.json");
+export function loadEvents() {
+  try {
+    return JSON.parse(fs.readFileSync(EVENTS_FILE, "utf8"));
+  } catch {
+    return []; // no events yet
+  }
+}
+export const saveEvents = (events) => writeJsonSafely(EVENTS_FILE, events);
+export const newEventId = () => crypto.randomBytes(4).toString("hex");
+export const newAlbumToken = () => crypto.randomBytes(12).toString("base64url"); // long + random = can't be guessed
+
+export function eventTimes(e) {
+  const start = Date.parse(`${e.date}T${e.start || "00:00"}:00+08:00`);
+  let end = Date.parse(`${e.date}T${e.end || "23:59"}:00+08:00`);
+  if (end <= start) end += 24 * 3600e3; // ends after midnight
+  return { start, end };
+}
+
+// The booth uses an event from 3 hours before it starts until 3 hours after it ends,
+// so setup test shots and late guests still land in the right event.
+export const BOOTH_EARLY_MS = 3 * 3600e3;
+export const BOOTH_LATE_MS = 3 * 3600e3;
+
+// Which event is on the booth right now (or null = no event, use the default cover).
+// Staff can also pick one by hand ("Use on booth now"); that lasts until 3 hours after it ends.
+export function boothEvent(now = Date.now()) {
+  const events = loadEvents();
+  const pinned = events.find((e) => e.id === loadSettings().pinnedEventId);
+  if (pinned && now <= eventTimes(pinned).end + BOOTH_LATE_MS) return pinned;
+  const live = events.filter((e) => {
+    const t = eventTimes(e);
+    return now >= t.start - BOOTH_EARLY_MS && now <= t.end + BOOTH_LATE_MS;
+  });
+  live.sort((a, b) => Math.abs(eventTimes(a).start - now) - Math.abs(eventTimes(b).start - now));
+  return live[0] || null;
+}
+
+// The cover the booth should show right now.
+export function boothCover() {
+  const ev = boothEvent();
+  return ev ? { ...DEFAULT_COVER, ...(ev.cover || {}) } : loadSettings().cover;
+}

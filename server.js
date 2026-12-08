@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, loadVisibleThemes, loadSettings } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, loadVisibleThemes, loadEvents, boothEvent, boothCover } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -38,6 +38,7 @@ const ALLOWED_MODELS = [
   "google/gemini-2.5-flash-image",
 ];
 const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, ""); // e.g. https://ccpb-booth.up.railway.app
+const escapeHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || ""; // empty = admin gallery switched off
 const BOOTH_PIN = String(process.env.BOOTH_PIN || "").trim(); // empty = booth open to anyone (no PIN screen)
 const FRAME_PATH = path.join(__dirname, "public", "frame.png"); // optional branding frame
@@ -63,7 +64,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 16,
+    version: 17,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -129,7 +130,7 @@ app.post("/api/unlock", (req, res) => {
 // Everything the booth screen needs: the looks guests can pick, and the event cover.
 app.get("/api/themes", (req, res) => {
   const themes = loadVisibleThemes().map(({ id, name, subtitle, maxPeople }) => ({ id, name, subtitle, maxPeople }));
-  const { image, ...coverText } = loadSettings().cover;
+  const { image, ...coverText } = boothCover(); // the live event's cover, or the default one
   res.set("Cache-Control", "no-store");
   res.json({ themes, cover: { ...coverText, imageUrl: image ? `/cover/${image}` : null }, demoMode: DEMO_MODE, locked: !boothUnlocked(req) });
 });
@@ -142,6 +143,7 @@ app.post("/api/generate", async (req, res) => {
   if (!boothUnlocked(req)) return res.status(401).json({ error: "This booth is locked. Staff: enter the booth PIN.", locked: true });
   try {
     const { image, themeId, people, model } = req.body || {};
+    const eventId = boothEvent()?.id || null; // which event this photo belongs to (decided when it was taken)
     const pickedModel = ALLOWED_MODELS.includes(model) ? model : null; // only side-by-side tests pick a model
     let useModel = pickedModel || OPENROUTER_MODEL;
     let usedFallback = false;
@@ -176,7 +178,7 @@ app.post("/api/generate", async (req, res) => {
     const seconds = Math.round((Date.now() - started) / 1000);
     fs.writeFileSync(
       path.join(META_DIR, `${id}.json`),
-      JSON.stringify({ id, createdAt: new Date().toISOString(), themeId: theme.id, themeName: theme.name, people: peopleCount, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
+      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
     );
 
     const base = PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
@@ -195,6 +197,12 @@ app.post("/api/generate", async (req, res) => {
 app.get("/p/:id", (req, res) => {
   const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
   if (!fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) return res.status(404).send("Photo not found.");
+  let albumLink = "";
+  try {
+    const { eventId } = JSON.parse(fs.readFileSync(path.join(META_DIR, `${id}.json`), "utf8"));
+    const ev = eventId && loadEvents().find((e) => e.id === eventId && e.albumOn);
+    if (ev) albumLink = `<a class="btn ghost" href="/album/${ev.albumToken}">See all photos from ${escapeHtml(ev.name)}</a>`;
+  } catch {} // older photos have no details file
   res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Your Cetak Cetak Photo</title>
 <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600&family=DM+Sans:wght@400;700&display=swap" rel="stylesheet">
@@ -202,15 +210,16 @@ app.get("/p/:id", (req, res) => {
 h2{font-family:"Crimson Pro",serif;font-size:30px;margin:8px 0 16px}
 img{max-width:100%;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.15)}
 a.btn{display:inline-block;margin:18px 0 8px;padding:14px 32px;background:#1d1b1c;color:#fff;border-radius:999px;text-decoration:none;font-weight:700}
+a.btn.ghost{background:transparent;color:#1d1b1c;border:1.5px solid #1d1b1c;margin-top:0}
 p{color:#6d6a6c;font-size:14px}</style></head><body>
 <h2>Your AI Portrait</h2><img src="/photos/${id}.jpg" alt="Your photo">
-<br><a class="btn" href="/photos/${id}.jpg" download="cetakcetak-${id}.jpg">Download photo</a>
+<br><a class="btn" href="/photos/${id}.jpg" download="cetakcetak-${id}.jpg">Download photo</a>${albumLink ? `<br>${albumLink}` : ""}
 <p>iPhone: press and hold the photo, then tap "Save to Photos".</p>
 <p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></body></html>`);
 });
 
 // ---------- Staff dashboard (/admin) – see admin.js ----------
-mountAdmin(app, { adminPassword: ADMIN_PASSWORD, baseRules: BASE_RULES });
+mountAdmin(app, { adminPassword: ADMIN_PASSWORD, baseRules: BASE_RULES, publicUrl: PUBLIC_URL });
 
 // ---------- AI call ----------
 // Worth trying the backup model? Not for key or credit problems (the backup would fail the same way).

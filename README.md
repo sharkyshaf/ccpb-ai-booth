@@ -33,7 +33,7 @@ Guest phone ──scans QR──▶ /p/<id> download page
 | `DATA_DIR` | `/data` | Only if you add a Railway Volume (see step 5). |
 | `FALLBACK_MODEL` | `google/gemini-3-pro-image` | Backup model used automatically if the main one fails or takes over 60s. `none` turns it off. |
 | `BOOTH_PIN` | (6+ digits) | Locks the booth. Staff type it once on the Roam; Chrome remembers it ~1 year. Phones without it can't make photos. Change it to lock every device again. |
-| `ADMIN_PASSWORD` | (your choice) | Turns on the dashboard at `/admin` (past photos, event cover, edit looks/prompts). Browser asks for a username (type anything) and this password. |
+| `ADMIN_PASSWORD` | (your choice) | Turns on the dashboard at `/admin` (events with their own cover, photos and shareable album; past photos; edit looks/prompts). Browser asks for a username (type anything) and this password. |
 
 ## Put it online (Railway) – one-time setup
 
