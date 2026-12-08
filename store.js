@@ -1,0 +1,61 @@
+// Where the booth keeps things that staff change from the dashboard (looks, event cover).
+// Everything lives in DATA_DIR (the Railway volume), so it survives restarts and code updates.
+
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+export const PHOTO_DIR = path.join(DATA_DIR, "photos");
+export const META_DIR = path.join(DATA_DIR, "meta"); // photo details (theme, model, time) – not public
+export const THUMB_DIR = path.join(DATA_DIR, "thumbs"); // small previews for the dashboard
+export const ASSET_DIR = path.join(DATA_DIR, "assets"); // event cover images (public, served at /cover)
+const THEMES_FILE = path.join(DATA_DIR, "themes.json");
+const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
+const STARTER_THEMES = path.join(__dirname, "themes.json"); // the looks the booth started with
+
+for (const d of [PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR]) fs.mkdirSync(d, { recursive: true });
+
+// Write to a temp file first, then swap it in, so a crash mid-save never leaves a broken file.
+function writeJsonSafely(file, data) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+// ---------- Looks (themes) ----------
+// First run: copy the starter looks from the code into the volume. After that the volume copy
+// is the one that counts, so edits made in the dashboard are never overwritten by a code update.
+export function loadThemes() {
+  if (!fs.existsSync(THEMES_FILE)) writeJsonSafely(THEMES_FILE, JSON.parse(fs.readFileSync(STARTER_THEMES, "utf8")));
+  return JSON.parse(fs.readFileSync(THEMES_FILE, "utf8")).map((t) => ({ ...t, enabled: t.enabled !== false }));
+}
+export const loadVisibleThemes = () => loadThemes().filter((t) => t.enabled);
+export const saveThemes = (themes) => writeJsonSafely(THEMES_FILE, themes);
+
+export function newThemeId(name) {
+  const slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "look";
+  return `${slug}-${crypto.randomBytes(2).toString("hex")}`;
+}
+
+// ---------- Event cover (booth start screen) ----------
+export const DEFAULT_COVER = {
+  image: null, // file name in ASSET_DIR, e.g. cover-1733650000000.jpg
+  topLine: "Cetak Cetak Photobooth",
+  title: "AI Portrait\nStudio",
+  tagline: "Ingat photobooth, ingat Cetak Cetak",
+  buttonText: "Tap to start",
+  textStyle: "dark", // "dark" text for light photos, "light" text for dark photos
+};
+
+export function loadSettings() {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
+  } catch {} // no settings saved yet
+  return { ...saved, cover: { ...DEFAULT_COVER, ...(saved.cover || {}) } };
+}
+export const saveSettings = (settings) => writeJsonSafely(SETTINGS_FILE, settings);

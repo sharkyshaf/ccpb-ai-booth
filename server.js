@@ -9,7 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import archiver from "archiver";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, loadVisibleThemes, loadSettings } from "./store.js";
+import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,17 +38,10 @@ const ALLOWED_MODELS = [
   "google/gemini-2.5-flash-image",
 ];
 const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, ""); // e.g. https://ccpb-booth.up.railway.app
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
-const PHOTO_DIR = path.join(DATA_DIR, "photos");
-const META_DIR = path.join(DATA_DIR, "meta"); // photo details (theme, model, time) – not public
-const THUMB_DIR = path.join(DATA_DIR, "thumbs"); // small previews for the admin gallery
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || ""; // empty = admin gallery switched off
 const BOOTH_PIN = String(process.env.BOOTH_PIN || "").trim(); // empty = booth open to anyone (no PIN screen)
-const TIME_ZONE = "Asia/Kuala_Lumpur";
 const FRAME_PATH = path.join(__dirname, "public", "frame.png"); // optional branding frame
 const DEMO_MODE = !OPENROUTER_API_KEY;
-
-for (const d of [PHOTO_DIR, META_DIR, THUMB_DIR]) fs.mkdirSync(d, { recursive: true });
 
 // Rules added to EVERY theme prompt. This is where face/hijab accuracy is protected.
 const BASE_RULES = `
@@ -58,20 +52,18 @@ STRICT RULES:
 - No text, logos, watermarks or signatures in the image.
 - Output a single photorealistic image in portrait orientation.`;
 
-function loadThemes() {
-  return JSON.parse(fs.readFileSync(path.join(__dirname, "themes.json"), "utf8"));
-}
 
 const app = express();
 app.set("trust proxy", 1); // Railway sits in front of us: use its https address in QR links, and the real guest IP
 app.use(express.json({ limit: "15mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 app.use("/photos", express.static(PHOTO_DIR, { maxAge: "7d" }));
+app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true })); // event cover photos (new name each upload)
 
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 15,
+    version: 16,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -134,9 +126,12 @@ app.post("/api/unlock", (req, res) => {
   res.json({ ok: true });
 });
 
+// Everything the booth screen needs: the looks guests can pick, and the event cover.
 app.get("/api/themes", (req, res) => {
-  const themes = loadThemes().map(({ id, name, subtitle, maxPeople }) => ({ id, name, subtitle, maxPeople }));
-  res.json({ themes, demoMode: DEMO_MODE, locked: !boothUnlocked(req) });
+  const themes = loadVisibleThemes().map(({ id, name, subtitle, maxPeople }) => ({ id, name, subtitle, maxPeople }));
+  const { image, ...coverText } = loadSettings().cover;
+  res.set("Cache-Control", "no-store");
+  res.json({ themes, cover: { ...coverText, imageUrl: image ? `/cover/${image}` : null }, demoMode: DEMO_MODE, locked: !boothUnlocked(req) });
 });
 
 let inFlight = 0; // photos being made right now
@@ -153,7 +148,7 @@ app.post("/api/generate", async (req, res) => {
     if (!image || !image.startsWith("data:image/")) {
       return res.status(400).json({ error: "No photo received." });
     }
-    const theme = loadThemes().find((t) => t.id === themeId);
+    const theme = loadVisibleThemes().find((t) => t.id === themeId);
     if (!theme) return res.status(400).json({ error: "Unknown theme." });
 
     const peopleCount = Math.max(1, Math.min(Number(people) || 1, theme.maxPeople || 4));
@@ -214,140 +209,8 @@ p{color:#6d6a6c;font-size:14px}</style></head><body>
 <p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></body></html>`);
 });
 
-// ---------- Admin gallery (password protected) ----------
-// Browser asks for a username + password. Username can be anything; password = ADMIN_PASSWORD.
-function requireAdmin(req, res, next) {
-  if (!ADMIN_PASSWORD) {
-    return res.status(503).send("Admin gallery is switched off. Add ADMIN_PASSWORD in Railway → Variables, then Deploy.");
-  }
-  const [scheme, encoded] = String(req.get("authorization") || "").split(" ");
-  const given = scheme === "Basic" && encoded ? Buffer.from(encoded, "base64").toString().split(":").slice(1).join(":") : "";
-  const hash = (v) => crypto.createHash("sha256").update(v).digest();
-  if (given && crypto.timingSafeEqual(hash(given), hash(ADMIN_PASSWORD))) return next();
-  res.set("WWW-Authenticate", 'Basic realm="CCPB Admin", charset="UTF-8"');
-  res.status(401).send("Password needed.");
-}
-
-const escapeHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const dayKey = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(d); // 2026-12-08
-const dayLabel = (d) => new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(d);
-const timeLabel = (d) => new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "numeric", minute: "2-digit", hour12: true }).format(d);
-
-// Every saved photo, newest first, with whatever details we have for it.
-function listPhotos() {
-  return fs
-    .readdirSync(PHOTO_DIR)
-    .filter((f) => /^[a-f0-9]+\.jpg$/.test(f))
-    .map((f) => {
-      const id = f.slice(0, -4);
-      let meta = {};
-      try {
-        meta = JSON.parse(fs.readFileSync(path.join(META_DIR, `${id}.json`), "utf8"));
-      } catch {} // older photos (before 8 Dec 2026) have no details file
-      const date = meta.createdAt ? new Date(meta.createdAt) : fs.statSync(path.join(PHOTO_DIR, f)).mtime;
-      return { ...meta, id, date, day: dayKey(date) };
-    })
-    .sort((a, b) => b.date - a.date);
-}
-
-app.use("/admin", requireAdmin);
-
-app.get("/admin", (req, res) => {
-  const photos = listPhotos();
-  const days = new Map();
-  for (const p of photos) (days.get(p.day) || days.set(p.day, []).get(p.day)).push(p);
-
-  const modelShort = (m) => (m ? String(m).split("/").pop() : "");
-  const sections = [...days.entries()]
-    .map(([day, list]) => {
-      const cards = list
-        .map((p) => {
-          const details = [timeLabel(p.date), p.themeName, p.people ? `${p.people} pax` : "", modelShort(p.model) + (p.usedFallback ? " (backup)" : ""), p.seconds != null ? `${p.seconds}s` : ""]
-            .filter(Boolean)
-            .map(escapeHtml)
-            .join(" · ");
-          return `<figure><a href="/photos/${p.id}.jpg" target="_blank"><img loading="lazy" src="/admin/thumb/${p.id}" alt=""></a>
-<figcaption>${details}</figcaption><a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a></figure>`;
-        })
-        .join("");
-      return `<section><div class="dayhead"><h2>${escapeHtml(dayLabel(list[0].date))}</h2><span>${list.length} photo${list.length === 1 ? "" : "s"}</span>
-<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a></div><div class="grid">${cards}</div></section>`;
-    })
-    .join("");
-
-  res.set("Cache-Control", "no-store");
-  res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CCPB Gallery</title><meta name="robots" content="noindex">
-<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600&family=DM+Sans:wght@400;700&display=swap" rel="stylesheet">
-<style>
-body{margin:0;background:#E7E6E7;color:#1d1b1c;font-family:"DM Sans",system-ui,sans-serif;padding:20px 16px 60px}
-.wrap{max-width:1200px;margin:0 auto}
-header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px}
-h1{font-family:"Crimson Pro",serif;font-size:34px;margin:0}
-h2{font-family:"Crimson Pro",serif;font-size:24px;margin:0}
-.muted{color:#6d6a6c;font-size:14px}
-.dayhead{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:28px 0 12px;padding-top:16px;border-top:1px solid #d3d1d3}
-.dayhead span{color:#6d6a6c;font-size:14px}
-.btn{margin-left:auto;padding:9px 18px;background:#1d1b1c;color:#fff;border-radius:999px;text-decoration:none;font-weight:700;font-size:14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
-figure{margin:0;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.08)}
-figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background:#f2f1f2}
-figcaption{padding:8px 10px 2px;font-size:12px;color:#4a4749;line-height:1.4}
-a.dl{display:block;padding:4px 10px 10px;font-size:13px;font-weight:700;color:#1d1b1c}
-.empty{margin-top:40px;text-align:center;color:#6d6a6c}
-</style></head><body><div class="wrap">
-<header><h1>Photo Gallery</h1><span class="muted">${photos.length} photos in total · times in Malaysia time</span></header>
-${sections || `<p class="empty">No photos yet.</p>`}
-</div></body></html>`);
-});
-
-// Small preview image (made once, then kept). Only 2 are made at a time, so opening a
-// gallery with hundreds of new photos can't use up the server's memory.
-let thumbsRunning = 0;
-const thumbQueue = [];
-async function makeThumb(src, thumb) {
-  if (thumbsRunning >= 2) await new Promise((r) => thumbQueue.push(r));
-  thumbsRunning++;
-  try {
-    if (!fs.existsSync(thumb)) await sharp(src).resize({ width: 400 }).jpeg({ quality: 80 }).toFile(thumb);
-  } finally {
-    thumbsRunning--;
-    thumbQueue.shift()?.();
-  }
-}
-app.get("/admin/thumb/:id", async (req, res) => {
-  const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
-  const src = path.join(PHOTO_DIR, `${id}.jpg`);
-  const thumb = path.join(THUMB_DIR, `${id}.jpg`);
-  try {
-    if (!fs.existsSync(src)) return res.status(404).end();
-    if (!fs.existsSync(thumb)) await makeThumb(src, thumb);
-    res.set("Cache-Control", "private, max-age=604800");
-    res.sendFile(thumb);
-  } catch (err) {
-    console.error("[thumb] failed:", err.message);
-    res.status(500).end();
-  }
-});
-
-// Zip of one day's photos (?day=2026-12-08), or every photo if no day is given
-app.get("/admin/zip", (req, res) => {
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || "")) ? String(req.query.day) : null;
-  const photos = listPhotos().filter((p) => !day || p.day === day);
-  if (!photos.length) return res.status(404).send("No photos for that day.");
-  res.attachment(`cetakcetak-${day || "all"}.zip`);
-  const zip = archiver("zip", { store: true }); // JPGs are already compressed
-  zip.on("error", (err) => {
-    console.error("[zip] failed:", err.message);
-    res.destroy(err);
-  });
-  zip.pipe(res);
-  for (const p of photos) {
-    const stamp = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(p.date).replace(/:/g, "");
-    zip.file(path.join(PHOTO_DIR, `${p.id}.jpg`), { name: `${p.day}_${stamp}_${p.id}.jpg` });
-  }
-  zip.finalize();
-});
+// ---------- Staff dashboard (/admin) – see admin.js ----------
+mountAdmin(app, { adminPassword: ADMIN_PASSWORD, baseRules: BASE_RULES });
 
 // ---------- AI call ----------
 // Worth trying the backup model? Not for key or credit problems (the backup would fail the same way).
