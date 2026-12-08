@@ -271,7 +271,7 @@ const zipName = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, "-").repla
 function page(title, active, body) {
   const tab = (href, label, key) => `<a href="${href}" class="${active === key ? "on" : ""}">${label}</a>`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(title)} · CCPB Dashboard</title><meta name="robots" content="noindex">
+<title>${escapeHtml(title)} · Cetak Cetak Photobooth Dashboard</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#E7E6E7;--card:#fff;--ink:#1d1b1c;--muted:#6d6a6c;--line:#d3d1d3;--gold:#b08d57;--ok:#2f7a4a;--bad:#a1342d}
@@ -279,7 +279,9 @@ function page(title, active, body) {
 body{margin:0;background:var(--bg);color:var(--ink);font-family:"Montserrat",system-ui,sans-serif;padding:0 16px 60px}
 .wrap{max-width:1200px;margin:0 auto}
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:18px 0 14px;border-bottom:1px solid var(--line);margin-bottom:20px}
-.brand{font-family:"Montserrat",sans-serif;font-size:24px;font-weight:600;margin-right:auto}
+.brand{display:flex;align-items:center;gap:14px;margin-right:auto;text-decoration:none;color:var(--ink)}
+.brand img{height:52px;width:auto;display:block}
+.brand span{font-family:"Montserrat",sans-serif;font-size:18px;font-weight:600;padding-left:14px;border-left:1.5px solid var(--line)}
 nav{display:flex;gap:6px;flex-wrap:wrap}
 nav a{padding:8px 16px;border-radius:999px;text-decoration:none;color:var(--ink);font-weight:500;font-size:15px}
 nav a.on{background:var(--ink);color:#fff}
@@ -316,7 +318,7 @@ ${GRID_CSS}
 #qrbox .btns{justify-content:center;flex-wrap:wrap}
 @keyframes askfade{from{opacity:0}} @keyframes askpop{from{transform:translateY(8px) scale(.97);opacity:0}}
 </style></head><body><div class="wrap">
-<div class="top"><div class="brand">Cetak Cetak · Dashboard</div>
+<div class="top"><a class="brand" href="/admin/events"><img src="/logo-day.png" alt="Cetak Cetak Photobooth"><span>Dashboard</span></a>
 <nav>${tab("/admin/events", "Events", "events")}${tab("/admin", "Photos", "photos")}${tab("/admin/looks", "Looks", "looks")}${tab("/admin/cover", "Default cover", "cover")}${tab("/admin/archive", "Archive", "archive")}</nav></div>
 ${body}
 </div>
@@ -449,8 +451,10 @@ function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) 
 .preview .bt{margin-top:14px;border-radius:999px;padding:9px 22px;font-weight:700;font-size:12px}
 .preview.dark{color:#1d1b1c} .preview.dark .bt{background:#1d1b1c;color:#fff}
 .preview.light{color:#fff} .preview.light .bt{background:#fff;color:#1d1b1c}
-.preview.dark.has-img .shade{background:linear-gradient(to top,rgba(231,230,231,.92) 0%,rgba(231,230,231,.55) 40%,rgba(231,230,231,0) 70%)}
-.preview.light.has-img .shade{background:linear-gradient(to top,rgba(20,18,19,.72) 0%,rgba(20,18,19,.35) 40%,rgba(20,18,19,0) 70%)}
+.preview.dark.has-img .shade{background:linear-gradient(to bottom,rgba(231,230,231,.75) 0%,rgba(231,230,231,0) 22%),linear-gradient(to top,rgba(231,230,231,.92) 0%,rgba(231,230,231,.55) 40%,rgba(231,230,231,0) 70%)}
+.preview.light.has-img .shade{background:linear-gradient(to bottom,rgba(20,18,19,.55) 0%,rgba(20,18,19,0) 22%),linear-gradient(to top,rgba(20,18,19,.72) 0%,rgba(20,18,19,.35) 40%,rgba(20,18,19,0) 70%)}
+.preview .logo{position:absolute;z-index:1;top:5%;left:50%;transform:translateX(-50%);width:32%}
+.preview.dark .logo.night,.preview.light .logo.day{display:none}
 .radio{display:flex;gap:16px;flex-wrap:wrap;font-size:15px}
 .radio label{display:flex;gap:6px;align-items:center;font-weight:500;margin:0}
 .actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:20px}
@@ -459,7 +463,7 @@ function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) 
 ${back}<h1>${escapeHtml(heading)}</h1><p class="muted">${intro}</p>
 <div class="cols">
 <div><div id="pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
-<div class="shade"></div><div class="txt"><div class="eb" id="pvTop"></div><div class="ti" id="pvTitle"></div><div class="tg" id="pvTag"></div><div class="bt" id="pvBtn"></div></div></div>
+<div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><div class="txt"><div class="eb" id="pvTop"></div><div class="ti" id="pvTitle"></div><div class="tg" id="pvTag"></div><div class="bt" id="pvBtn"></div></div></div>
 <p class="muted" style="text-align:center">Preview (the Roam screen)</p></div>
 <div class="panel">
 <label>Background photo <small>– portrait works best, e.g. 1080×1920 or bigger</small></label>
@@ -739,7 +743,7 @@ function albumPage(e, photos) {
 body{margin:0;background:#E7E6E7;color:var(--ink);font-family:"Montserrat",system-ui,sans-serif;padding:0 16px 60px}
 .wrap{max-width:1100px;margin:0 auto}
 header{text-align:center;padding:44px 0 26px}
-.eb{letter-spacing:.3em;text-transform:uppercase;font-size:11px;color:var(--muted)}
+.logo{width:170px;height:auto;display:block;margin:0 auto 6px}
 h1{font-family:"Montserrat",sans-serif;font-weight:600;font-size:clamp(34px,7vw,56px);line-height:1.05;margin:10px 0 8px}
 .sub{font-family:"Montserrat",sans-serif;font-style:italic;font-size:18px;color:var(--muted)}
 .btn{display:inline-block;margin-top:20px;padding:12px 26px;background:var(--ink);color:#fff;border-radius:999px;text-decoration:none;font-weight:700;font-size:14px}
@@ -748,7 +752,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;margin-top:40px}
 ${GRID_CSS}
 .grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
 </style></head><body><div class="wrap">
-<header><div class="eb">Cetak Cetak Photobooth</div><h1>${escapeHtml(e.name)}</h1>
+<header><img class="logo" src="/logo-day.png" alt="Cetak Cetak Photobooth"><h1>${escapeHtml(e.name)}</h1>
 <div class="sub">${escapeHtml(dayLabel(new Date(eventTimes(e).start)))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
 ${photos.length ? `<a class="btn" href="/album/${e.albumToken}/zip">Download all photos</a><div class="count">${photos.length} photo${photos.length === 1 ? "" : "s"} · tap a photo to view it large</div>` : `<p class="count">Photos will appear here during the event.</p>`}
 </header>
@@ -836,7 +840,7 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     const given = scheme === "Basic" && encoded ? Buffer.from(encoded, "base64").toString().split(":").slice(1).join(":") : "";
     const hash = (v) => crypto.createHash("sha256").update(v).digest();
     if (given && crypto.timingSafeEqual(hash(given), hash(adminPassword))) return next();
-    res.set("WWW-Authenticate", 'Basic realm="CCPB Admin", charset="UTF-8"');
+    res.set("WWW-Authenticate", 'Basic realm="Cetak Cetak Photobooth Dashboard", charset="UTF-8"');
     res.status(401).send("Password needed.");
   });
   for (const p of listPhotos()) if (p.deleteRequestedAt) archivePhoto(p.id, "guest");

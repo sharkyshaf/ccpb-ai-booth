@@ -6,7 +6,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#E7E6E7">
 <link rel="manifest" href="/manifest.json">
-<title>Cetak Cetak AI Booth</title>
+<title>Cetak Cetak Photobooth · AI Portrait</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>
@@ -56,8 +56,11 @@
   #s-start .cover-txt{position:relative;display:flex;flex-direction:column;align-items:center}
   #s-start #coverTitle{white-space:pre-line}
   #s-start:not(.has-img){justify-content:center;padding-bottom:5vh}
-  #s-start.has-img.dark .shade{background:linear-gradient(to top,rgba(231,230,231,.93) 0%,rgba(231,230,231,.55) 38%,rgba(231,230,231,0) 68%)}
-  #s-start.has-img.light .shade{background:linear-gradient(to top,rgba(20,18,19,.72) 0%,rgba(20,18,19,.35) 38%,rgba(20,18,19,0) 68%)}
+  #s-start.has-img.dark .shade{background:linear-gradient(to bottom,rgba(231,230,231,.75) 0%,rgba(231,230,231,0) 22%),linear-gradient(to top,rgba(231,230,231,.93) 0%,rgba(231,230,231,.55) 38%,rgba(231,230,231,0) 68%)}
+  #s-start.has-img.light .shade{background:linear-gradient(to bottom,rgba(20,18,19,.55) 0%,rgba(20,18,19,0) 22%),linear-gradient(to top,rgba(20,18,19,.72) 0%,rgba(20,18,19,.35) 38%,rgba(20,18,19,0) 68%)}
+  /* Logo: colour (Day) on light covers, white (Night) on dark covers */
+  #s-start .logo{position:absolute;z-index:1;top:5vh;left:0;right:0;margin:0 auto;width:30vw;max-width:420px;pointer-events:none;animation:rise .9s ease both}
+  #s-start.dark .logo.night,#s-start.light .logo.day{display:none}
   #s-start.light{color:#fff} #s-start.light .eyebrow,#s-start.light .tagline{color:rgba(255,255,255,.85)}
   #s-start.light .btn{background:#fff;color:var(--ink)}
   #s-start .btn{animation:breathe 2.8s ease-in-out infinite}
@@ -90,6 +93,7 @@
 
 <!-- 1. Start -->
 <section class="screen active dark" id="s-start" onclick="go('s-theme')">
+  <img class="logo day" src="/logo-day.png" alt="Cetak Cetak Photobooth"><img class="logo night" src="/logo-night.png" alt="Cetak Cetak Photobooth">
   <div class="shade"></div>
   <div class="cover-txt">
     <div class="eyebrow" id="coverTop">Cetak Cetak Photobooth</div>

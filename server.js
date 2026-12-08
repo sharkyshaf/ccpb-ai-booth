@@ -64,7 +64,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 23,
+    version: 24,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -202,7 +202,7 @@ function removedPage() {
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
 .box{max-width:420px;background:#fff;border-radius:18px;padding:28px 24px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
 h2{font-family:"Montserrat",sans-serif;font-size:28px;margin:0 0 10px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}</style></head><body>
-<div class="box"><h2>This photo has been removed</h2><p>It's no longer in the event album.</p>
+<div class="box"><img src="/logo-day.png" alt="Cetak Cetak Photobooth" style="width:140px;display:block;margin:0 auto 14px"><h2>This photo has been removed</h2><p>It's no longer in the event album.</p>
 <p>If you asked for it to be deleted by mistake, contact Cetak Cetak Photobooth and we can bring it back.</p>
 <p class="small">Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div></body></html>`;
 }
@@ -224,11 +224,12 @@ app.get("/p/:id", (req, res) => {
   } catch {} // older photos have no details file
   res.set("Cache-Control", "no-store");
   res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Your Cetak Cetak Photo</title><meta name="robots" content="noindex">
+<title>Your AI Portrait · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>body{margin:0;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px}
 h2,h3{font-family:"Montserrat",sans-serif;font-weight:600}
 h2{font-size:30px;margin:8px 0 16px}
+.logo{width:150px;height:auto;display:block;margin:4px auto 0}
 .photo{display:block;width:100%;max-width:480px;margin:0 auto;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.15)}
 .btn{display:inline-block;margin:18px 0 8px;padding:14px 32px;background:#1d1b1c;color:#fff;border:0;border-radius:999px;text-decoration:none;font:700 16px "Montserrat",sans-serif;cursor:pointer}
 .btn.ghost{background:transparent;color:#1d1b1c;border:1.5px solid #1d1b1c;margin-top:0}
@@ -246,7 +247,7 @@ p{color:#6d6a6c;font-size:14px}
 #ask .row{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;flex-wrap:wrap}
 #ask .btn{margin:0;padding:11px 22px;font-size:14px}
 #ask .red{background:#a1342d}</style></head><body>
-<h2>Your AI Portrait</h2><img class="photo" src="/photos/${id}.jpg" alt="Your photo">
+<img class="logo" src="/logo-day.png" alt="Cetak Cetak Photobooth"><h2>Your AI Portrait</h2><img class="photo" src="/photos/${id}.jpg" alt="Your photo">
 <br><a class="btn" href="/photos/${id}.jpg" download="cetakcetak-${id}.jpg">Download photo</a>${albumLink ? `<br>${albumLink}` : ""}
 <p>iPhone: press and hold the photo, then tap "Save to Photos".</p>
 <div class="privacy" id="privacy">${
@@ -298,7 +299,7 @@ async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, ti
       headers: {
         Authorization: `Bearer ${OPENROUTER_API_KEY}`,
         "Content-Type": "application/json",
-        "X-Title": "Cetak Cetak AI Booth",
+        "X-Title": "Cetak Cetak Photobooth AI Booth",
       },
       body: JSON.stringify({
         model,
