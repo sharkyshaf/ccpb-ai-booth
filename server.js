@@ -64,7 +64,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 20,
+    version: 21,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -198,24 +198,65 @@ app.get("/p/:id", (req, res) => {
   const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
   if (!fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) return res.status(404).send("Photo not found.");
   let albumLink = "";
+  let deleteRequested = false;
   try {
-    const { eventId } = JSON.parse(fs.readFileSync(path.join(META_DIR, `${id}.json`), "utf8"));
-    const ev = eventId && loadEvents().find((e) => e.id === eventId && e.albumOn);
-    if (ev) albumLink = `<a class="btn ghost" href="/album/${ev.albumToken}">See all photos from ${escapeHtml(ev.name)}</a>`;
+    const meta = JSON.parse(fs.readFileSync(path.join(META_DIR, `${id}.json`), "utf8"));
+    deleteRequested = !!meta.deleteRequestedAt;
+    const ev = meta.eventId && loadEvents().find((e) => e.id === meta.eventId && e.albumOn);
+    if (ev && !deleteRequested) albumLink = `<a class="btn ghost" href="/album/${ev.albumToken}">See all photos from ${escapeHtml(ev.name)}</a>`;
   } catch {} // older photos have no details file
+  res.set("Cache-Control", "no-store");
   res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Your Cetak Cetak Photo</title>
+<title>Your Cetak Cetak Photo</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600&family=DM+Sans:wght@400;700&display=swap" rel="stylesheet">
 <style>body{margin:0;background:#E7E6E7;color:#1d1b1c;font-family:"DM Sans",system-ui,sans-serif;text-align:center;padding:20px}
-h2{font-family:"Crimson Pro",serif;font-size:30px;margin:8px 0 16px}
-img{max-width:100%;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.15)}
-a.btn{display:inline-block;margin:18px 0 8px;padding:14px 32px;background:#1d1b1c;color:#fff;border-radius:999px;text-decoration:none;font-weight:700}
-a.btn.ghost{background:transparent;color:#1d1b1c;border:1.5px solid #1d1b1c;margin-top:0}
-p{color:#6d6a6c;font-size:14px}</style></head><body>
-<h2>Your AI Portrait</h2><img src="/photos/${id}.jpg" alt="Your photo">
+h2,h3{font-family:"Crimson Pro",serif;font-weight:600}
+h2{font-size:30px;margin:8px 0 16px}
+.photo{display:block;width:100%;max-width:480px;margin:0 auto;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.15)}
+.btn{display:inline-block;margin:18px 0 8px;padding:14px 32px;background:#1d1b1c;color:#fff;border:0;border-radius:999px;text-decoration:none;font:700 16px "DM Sans",sans-serif;cursor:pointer}
+.btn.ghost{background:transparent;color:#1d1b1c;border:1.5px solid #1d1b1c;margin-top:0}
+.btn.sm{padding:11px 24px;font-size:14px;margin:12px 0 0}
+p{color:#6d6a6c;font-size:14px}
+.privacy{max-width:440px;margin:26px auto 6px;background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 4px 14px rgba(0,0,0,.06)}
+.privacy h3{font-size:21px;margin:0 0 6px}
+.privacy p{margin:0;line-height:1.5;color:#4a4749}
+.privacy .done{color:#2f7a4a;font-weight:700}
+#ask{position:fixed;inset:0;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px}
+#ask.on{display:flex}
+#ask .box{background:#fff;border-radius:20px;max-width:400px;width:100%;padding:24px;text-align:left;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+#ask h3{font-size:24px;margin:0 0 8px}
+#ask p{color:#4a4749;font-size:15px;line-height:1.5;margin:0}
+#ask .row{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;flex-wrap:wrap}
+#ask .btn{margin:0;padding:11px 22px;font-size:14px}
+#ask .red{background:#a1342d}</style></head><body>
+<h2>Your AI Portrait</h2><img class="photo" src="/photos/${id}.jpg" alt="Your photo">
 <br><a class="btn" href="/photos/${id}.jpg" download="cetakcetak-${id}.jpg">Download photo</a>${albumLink ? `<br>${albumLink}` : ""}
 <p>iPhone: press and hold the photo, then tap "Save to Photos".</p>
-<p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></body></html>`);
+<div class="privacy" id="privacy">${
+    deleteRequested
+      ? `<h3>Deletion requested ✓</h3><p class="done">Our team will delete this photo from our system.</p><p style="margin-top:6px">It is already hidden from the event album.</p>`
+      : `<h3>Your privacy matters to us</h3><p>After you've downloaded your photo, you can ask us to delete it from our system. Tap <b>Request deletion</b> and our team will remove it.</p>
+<button class="btn ghost sm" id="reqBtn" type="button">Request deletion</button>`
+  }</div>
+<p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p>
+<div id="ask" role="alertdialog" aria-modal="true"><div class="box"><h3>Request deletion?</h3>
+<p>Please make sure you've downloaded your photo first. Once we delete it, we can't send it to you again.</p>
+<div class="row"><button class="btn ghost" id="no" type="button">Cancel</button><button class="btn red" id="yes" type="button">Yes, request deletion</button></div></div></div>
+<script>
+const ask = document.getElementById('ask'), btn = document.getElementById('reqBtn');
+if (btn) btn.onclick = () => ask.classList.add('on');
+document.getElementById('no').onclick = () => ask.classList.remove('on');
+ask.onclick = (e) => { if (e.target === ask) ask.classList.remove('on'); };
+document.getElementById('yes').onclick = async () => {
+  const yes = document.getElementById('yes'); yes.disabled = true; yes.textContent = 'Sending…';
+  try{
+    const r = await fetch('/api/photos/${id}/request-delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (!r.ok) throw new Error();
+    ask.classList.remove('on');
+    document.getElementById('privacy').innerHTML = '<h3>Deletion requested ✓</h3><p class="done">Thank you. Our team will delete this photo from our system.</p><p style="margin-top:6px">It is already hidden from the event album.</p>';
+  }catch(e){ yes.disabled = false; yes.textContent = 'Try again'; }
+};
+</script></body></html>`);
 });
 
 // ---------- Staff dashboard (/admin) – see admin.js ----------

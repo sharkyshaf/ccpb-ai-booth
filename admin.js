@@ -58,6 +58,13 @@ function listPhotos() {
     .sort((a, b) => b.date - a.date);
 }
 const photosOfEvent = (id) => listPhotos().filter((p) => p.eventId === id);
+const albumPhotos = (id) => photosOfEvent(id).filter((p) => !p.deleteRequestedAt); // public album hides deletion requests
+
+// Banner: guests who asked us to delete their photo (from their QR page)
+const requestBanner = (n) =>
+  n
+    ? `<div class="reqbar"><span><b>${n} guest${n === 1 ? "" : "s"}</b> asked us to delete ${n === 1 ? "their photo" : "their photos"}. Please delete ${n === 1 ? "it" : "them"} to respect their privacy.</span><a class="btn" href="/admin?requests=1">Show ${n === 1 ? "it" : "them"}</a></div>`
+    : "";
 
 const modelShort = (m) => (m ? String(m).split("/").pop() : "");
 const photoCaption = (p) =>
@@ -76,9 +83,13 @@ figure{margin:0;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 
 .open{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
 figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background:#f2f1f2}
 figcaption{padding:8px 10px 2px;font-size:12px;color:#4a4749;line-height:1.4}
-.acts{display:flex;justify-content:space-between;align-items:center;padding:4px 10px 10px}
+.acts{display:flex;flex-wrap:wrap;align-items:center;padding:4px 10px 10px}
 a.dl{font-size:13px;font-weight:700;color:var(--ink)}
-.acts{gap:12px} .acts a.dl{margin-right:auto}
+figure.req{outline:3px solid var(--bad,#a1342d);outline-offset:-3px}
+.reqtag{background:#a1342d;color:#fff;font:700 12px "DM Sans",sans-serif;padding:6px 10px}
+.reqbar{background:#f8e5e3;color:#7a231d;border-radius:12px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:14px 0;font-size:14px}
+.reqbar .btn{background:#a1342d}
+.acts{gap:6px 12px} .acts a.dl{margin-right:auto}
 .delp,.qrp{border:0;background:none;padding:0;font:700 13px "DM Sans",sans-serif;color:#a1342d;cursor:pointer;text-decoration:underline}
 .qrp{color:var(--ink)}
 #lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
@@ -94,7 +105,7 @@ a.dl{font-size:13px;font-weight:700;color:var(--ink)}
 // One photo card. i = its place in the viewer list.
 // canDelete = staff dashboard only (never on the public album)
 const photoCard = (p, thumbUrl, caption, canDelete = false) =>
-  `<figure data-id="${p.id}"><button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
+  `<figure data-id="${p.id}"${p.deleteRequestedAt && canDelete ? ` class="req"` : ""}>${p.deleteRequestedAt && canDelete ? `<div class="reqtag">Guest asked to delete</div>` : ""}<button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
 ${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}<div class="acts"><a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a>${canDelete ? `<button class="qrp" data-id="${p.id}">QR</button><button class="delp" data-id="${p.id}">Delete</button>` : ""}</div></figure>`;
 
 // The full-screen viewer: tap a photo, then swipe / arrows to go through them.
@@ -277,7 +288,11 @@ tick(); setInterval(tick, 30000);
 
 // ---------- Photos tab ----------
 function photosPage(req) {
-  const all = listPhotos();
+  const everything = listPhotos();
+  const requestsOnly = req.query.requests === "1";
+  const nRequests = everything.filter((p) => p.deleteRequestedAt).length;
+  const all = requestsOnly ? everything.filter((p) => p.deleteRequestedAt) : everything;
+  const q = requestsOnly ? "requests=1&" : "";
   const pages = Math.max(1, Math.ceil(all.length / PHOTOS_PER_PAGE));
   const pageNo = Math.min(pages, Math.max(1, parseInt(req.query.page, 10) || 1));
   const photos = all.slice((pageNo - 1) * PHOTOS_PER_PAGE, pageNo * PHOTOS_PER_PAGE);
@@ -291,14 +306,14 @@ function photosPage(req) {
     .map(([day, list]) => {
       const n = perDay.get(day);
       return `<section><div class="dayhead"><h2>${escapeHtml(dayLabel(list[0].date))}</h2><span class="muted">${n} photo${n === 1 ? "" : "s"}</span>
-<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a></div><div class="grid">${list.map((p) => photoCard(p, `/admin/thumb/${p.id}`, caption(p), true)).join("")}</div></section>`;
+${requestsOnly ? "" : `<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a>`}</div><div class="grid">${list.map((p) => photoCard(p, `/admin/thumb/${p.id}`, caption(p), true)).join("")}</div></section>`;
     })
     .join("");
 
   const pager =
     pages > 1
-      ? `<div class="pager">${pageNo > 1 ? `<a class="btn ghost" href="/admin?page=${pageNo - 1}">‹ Newer</a>` : ""}
-<span class="muted">Page ${pageNo} of ${pages}</span>${pageNo < pages ? `<a class="btn ghost" href="/admin?page=${pageNo + 1}">Older ›</a>` : ""}</div>`
+      ? `<div class="pager">${pageNo > 1 ? `<a class="btn ghost" href="/admin?${q}page=${pageNo - 1}">‹ Newer</a>` : ""}
+<span class="muted">Page ${pageNo} of ${pages}</span>${pageNo < pages ? `<a class="btn ghost" href="/admin?${q}page=${pageNo + 1}">Older ›</a>` : ""}</div>`
       : "";
 
   return page(
@@ -311,9 +326,15 @@ function photosPage(req) {
 .pager{display:flex;align-items:center;justify-content:center;gap:16px;margin:30px 0}
 .empty{margin-top:40px;text-align:center}
 </style>
-<div class="head"><div><h1>Photos</h1><span class="muted">${all.length} photos in total · Malaysia time · tap a photo to view it large</span></div>
+${
+    requestsOnly
+      ? `<a class="muted" href="/admin">‹ All photos</a><div class="head"><div><h1>Deletion requests</h1><span class="muted">Guests asked us to delete these photos from their QR page. They're already hidden from the shared album. Press Delete on each one.</span></div></div>
+${sections || `<p class="empty muted">No deletion requests left. ✓</p>`}`
+      : `<div class="head"><div><h1>Photos</h1><span class="muted">${all.length} photos in total · Malaysia time · tap a photo to view it large</span></div>
 ${all.length ? `<a class="btn ghost" href="/admin/zip">Download everything (zip)</a>` : ""}</div>
-${sections || `<p class="empty muted">No photos yet.</p>`}
+${requestBanner(nRequests)}
+${sections || `<p class="empty muted">No photos yet.</p>`}`
+  }
 ${pager}
 ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: `${dayLabel(p.date)} · ${caption(p)}` })), true)}`
   );
@@ -481,15 +502,22 @@ const countdown = (e) => {
 function eventsPage() {
   const now = Date.now();
   const onBooth = boothEvent();
-  const counts = new Map();
-  for (const p of listPhotos()) if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
+  const counts = new Map(), reqs = new Map();
+  let nRequests = 0;
+  for (const p of listPhotos()) {
+    if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
+    if (p.deleteRequestedAt) {
+      nRequests++;
+      if (p.eventId) reqs.set(p.eventId, (reqs.get(p.eventId) || 0) + 1);
+    }
+  }
   const events = loadEvents().map((e) => ({ ...e, t: eventTimes(e) }));
   const coming = events.filter((e) => e.t.end > now).sort((a, b) => a.t.start - b.t.start);
   const past = events.filter((e) => e.t.end <= now).sort((a, b) => b.t.start - a.t.start);
   const card = (e) => {
     const n = counts.get(e.id) || 0;
     return `<a class="panel ev" href="/admin/events/${e.id}">
-<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}${onBooth?.id === e.id ? `<span class="tag on">On the booth now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}</div>
+<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}${onBooth?.id === e.id ? `<span class="tag on">On the booth now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}${reqs.get(e.id) ? `<span class="tag" style="background:#f8e5e3;color:#a1342d">${reqs.get(e.id)} deletion request${reqs.get(e.id) === 1 ? "" : "s"}</span>` : ""}</div>
 <div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
 <div class="muted">${n} photo${n === 1 ? "" : "s"}</div></a>`;
   };
@@ -506,6 +534,7 @@ h3{font:700 13px "DM Sans",sans-serif;text-transform:uppercase;letter-spacing:.1
 </style>
 <div class="head"><div><h1>Events</h1><span class="muted">Each event has its own cover, photos and shareable album.</span></div>
 <a class="btn" href="/admin/events/new">+ New event</a></div>
+${requestBanner(nRequests)}
 <div class="note">The booth switches to an event by itself, from <b>3 hours before</b> it starts until <b>3 hours after</b> it ends. In that time it shows the event's cover and puts new photos in the event.
 Right now the booth is showing: <b>${onBooth ? escapeHtml(onBooth.name) : "the default cover (no event)"}</b>.</div>
 <h3>Coming up &amp; live</h3>${coming.map(card).join("") || `<p class="muted">No upcoming events. Press “+ New event”.</p>`}
@@ -596,6 +625,7 @@ ${e.albumOn ? `<div class="linkbox"><input type="text" id="albumUrl" readonly va
 <p style="margin:14px 0 0"><button class="btn danger" id="newlink">Make a new link</button></p><p class="muted" style="margin:6px 0 0">The old link stops working.</p>` : ""}
 <span class="msg" id="amsg"></span></div>
 </div></div>
+${requestBanner(photos.filter((p) => p.deleteRequestedAt).length)}
 <div class="photoshead"><h2>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"}</span>
 ${photos.length ? `<a class="btn" href="/admin/events/${e.id}/zip">Download all (zip)</a>` : ""}</div>
 ${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
@@ -901,6 +931,20 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     res.json({ ok: true, message: "Deleted" });
   });
 
+  // Guest asks us to delete their photo (button on their /p/ page). Staff then delete it in the dashboard.
+  // Hidden from the public album straight away.
+  app.post("/api/photos/:id/request-delete", (req, res) => {
+    if (!req.is("application/json")) return res.status(415).json({ error: "Not allowed." });
+    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+    if (!id || !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) return res.status(404).json({ error: "Photo not found." });
+    const meta = readMeta(id);
+    if (!meta.deleteRequestedAt) {
+      writeMeta(id, { ...meta, id, deleteRequestedAt: new Date().toISOString() });
+      console.log(`[privacy] guest asked to delete photo ${id}`);
+    }
+    res.json({ ok: true });
+  });
+
   // ----- Public album (anyone with the secret link, only while sharing is on) -----
   const sharedEvent = (token) => loadEvents().find((e) => e.albumOn && e.albumToken && e.albumToken === String(token));
   const notShared = (res) => res.status(404).send("This album isn't shared (the link may have been changed). Please ask Cetak Cetak Photobooth for a new link.");
@@ -908,19 +952,19 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     const e = sharedEvent(req.params.token);
     if (!e) return notShared(res);
     res.set("Cache-Control", "no-store");
-    res.send(albumPage(e, photosOfEvent(e.id)));
+    res.send(albumPage(e, albumPhotos(e.id)));
   });
   app.get("/album/:token/zip", (req, res) => {
     const e = sharedEvent(req.params.token);
     if (!e) return notShared(res);
-    const photos = photosOfEvent(e.id);
+    const photos = albumPhotos(e.id);
     if (!photos.length) return res.status(404).send("No photos yet.");
     sendZip(res, photos, `${zipName(e.name)}.zip`);
   });
   app.get("/album/:token/thumb/:id", (req, res) => {
     const e = sharedEvent(req.params.token);
     const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
-    if (!e || !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`)) || readMeta(id).eventId !== e.id) return res.status(404).end();
+    if (!e || !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`)) || readMeta(id).eventId !== e.id || readMeta(id).deleteRequestedAt) return res.status(404).end();
     serveThumb(id, res);
   });
   app.get("/admin/looks", (req, res) => res.send(looksPage(baseRules)));
