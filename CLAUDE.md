@@ -13,7 +13,7 @@
 
 ## Current state (v1, built 16 Nov 2026)
 - `server.js` – Express. `POST /api/generate` (photo + themeId + people → OpenRouter chat/completions with `modalities:["image","text"]`, `image_config.aspect_ratio:"2:3"` → saves 1200×1800 JPG, optional `public/frame.png` overlay → returns image URL + QR). `GET /p/:id` guest download page. Demo mode when `OPENROUTER_API_KEY` is unset (tints photo, no AI).
-- `public/index.html` – booth UI: start → theme → people (1–4) → camera + 3-2-1 → loading → result + QR → idle auto-reset. Brand: bg #E7E6E7, Crimson Pro + DM Sans, light/luxury/minimal (never super-dark).
+- `public/index.html` – booth UI: start → theme → people (1–4) → camera + 3-2-1 → loading → result + QR → idle auto-reset. Brand: bg #E7E6E7, font **Montserrat** everywhere (booth, dashboard, guest pages; changed 8 Dec 2026 from Crimson Pro + DM Sans), light/luxury/minimal (never super-dark).
 - `themes.json` – 3 looks: Lady – Glam Gown, Baju Melayu Raya, Corporate Headshot.
 - `BASE_RULES` in server.js: keep faces identical, keep hijab on + modest clothing, same number of people, no text.
 - Hijab colour/fabric is restyled to match the theme outfit (same wrap style, hair always covered). No extra people in background.

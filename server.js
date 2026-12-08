@@ -64,7 +64,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 22,
+    version: 23,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -198,10 +198,10 @@ app.post("/api/generate", async (req, res) => {
 function removedPage() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
-<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600&family=DM+Sans:wght@400;700&display=swap" rel="stylesheet">
-<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"DM Sans",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
 .box{max-width:420px;background:#fff;border-radius:18px;padding:28px 24px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
-h2{font-family:"Crimson Pro",serif;font-size:28px;margin:0 0 10px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}</style></head><body>
+h2{font-family:"Montserrat",sans-serif;font-size:28px;margin:0 0 10px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}</style></head><body>
 <div class="box"><h2>This photo has been removed</h2><p>It's no longer in the event album.</p>
 <p>If you asked for it to be deleted by mistake, contact Cetak Cetak Photobooth and we can bring it back.</p>
 <p class="small">Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div></body></html>`;
@@ -225,12 +225,12 @@ app.get("/p/:id", (req, res) => {
   res.set("Cache-Control", "no-store");
   res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Your Cetak Cetak Photo</title><meta name="robots" content="noindex">
-<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600&family=DM+Sans:wght@400;700&display=swap" rel="stylesheet">
-<style>body{margin:0;background:#E7E6E7;color:#1d1b1c;font-family:"DM Sans",system-ui,sans-serif;text-align:center;padding:20px}
-h2,h3{font-family:"Crimson Pro",serif;font-weight:600}
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px}
+h2,h3{font-family:"Montserrat",sans-serif;font-weight:600}
 h2{font-size:30px;margin:8px 0 16px}
 .photo{display:block;width:100%;max-width:480px;margin:0 auto;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.15)}
-.btn{display:inline-block;margin:18px 0 8px;padding:14px 32px;background:#1d1b1c;color:#fff;border:0;border-radius:999px;text-decoration:none;font:700 16px "DM Sans",sans-serif;cursor:pointer}
+.btn{display:inline-block;margin:18px 0 8px;padding:14px 32px;background:#1d1b1c;color:#fff;border:0;border-radius:999px;text-decoration:none;font:700 16px "Montserrat",sans-serif;cursor:pointer}
 .btn.ghost{background:transparent;color:#1d1b1c;border:1.5px solid #1d1b1c;margin-top:0}
 .btn.sm{padding:11px 24px;font-size:14px;margin:12px 0 0}
 p{color:#6d6a6c;font-size:14px}

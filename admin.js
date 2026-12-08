@@ -140,9 +140,9 @@ function archivePage(req) {
     "Archive",
     "archive",
     `<style>
-.why{font:700 12px "DM Sans",sans-serif;padding:6px 10px;background:#efeeef;color:var(--muted)}
+.why{font:700 12px "Montserrat",sans-serif;padding:6px 10px;background:#efeeef;color:var(--muted)}
 .why.guest{background:#f8e5e3;color:#a1342d}
-.restore{border:0;background:none;padding:0;font:700 13px "DM Sans",sans-serif;color:var(--ok);cursor:pointer;text-decoration:underline}
+.restore{border:0;background:none;padding:0;font:700 13px "Montserrat",sans-serif;color:var(--ok);cursor:pointer;text-decoration:underline}
 .intro{max-width:760px}
 </style>
 ${ev ? `<a class="muted" href="/admin/events/${ev.id}">‹ Back to ${escapeHtml(ev.name)}</a>` : ""}
@@ -184,12 +184,12 @@ figcaption{padding:8px 10px 2px;font-size:12px;color:#4a4749;line-height:1.4}
 .acts{display:flex;flex-wrap:wrap;align-items:center;padding:4px 10px 10px}
 a.dl{font-size:13px;font-weight:700;color:var(--ink)}
 figure.req{outline:3px solid var(--bad,#a1342d);outline-offset:-3px}
-.reqtag{background:#a1342d;color:#fff;font:700 12px "DM Sans",sans-serif;padding:6px 10px}
+.reqtag{background:#a1342d;color:#fff;font:700 12px "Montserrat",sans-serif;padding:6px 10px}
 .reqbar{background:#f8e5e3;color:#7a231d;border-radius:12px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:14px 0;font-size:14px}
 .reqbar .btn{background:#a1342d}
 .acts{gap:6px 12px}
 .archnote{display:inline-block;margin:10px 0 0;font-size:14px;color:var(--muted)} .acts a.dl{margin-right:auto}
-.delp,.qrp{border:0;background:none;padding:0;font:700 13px "DM Sans",sans-serif;color:#a1342d;cursor:pointer;text-decoration:underline}
+.delp,.qrp{border:0;background:none;padding:0;font:700 13px "Montserrat",sans-serif;color:#a1342d;cursor:pointer;text-decoration:underline}
 .qrp{color:var(--ink)}
 #lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
 #lb.on{display:flex}
@@ -272,28 +272,28 @@ function page(title, active, body) {
   const tab = (href, label, key) => `<a href="${href}" class="${active === key ? "on" : ""}">${label}</a>`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)} · CCPB Dashboard</title><meta name="robots" content="noindex">
-<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@500;600&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#E7E6E7;--card:#fff;--ink:#1d1b1c;--muted:#6d6a6c;--line:#d3d1d3;--gold:#b08d57;--ok:#2f7a4a;--bad:#a1342d}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:"DM Sans",system-ui,sans-serif;padding:0 16px 60px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Montserrat",system-ui,sans-serif;padding:0 16px 60px}
 .wrap{max-width:1200px;margin:0 auto}
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:18px 0 14px;border-bottom:1px solid var(--line);margin-bottom:20px}
-.brand{font-family:"Crimson Pro",serif;font-size:24px;font-weight:600;margin-right:auto}
+.brand{font-family:"Montserrat",sans-serif;font-size:24px;font-weight:600;margin-right:auto}
 nav{display:flex;gap:6px;flex-wrap:wrap}
 nav a{padding:8px 16px;border-radius:999px;text-decoration:none;color:var(--ink);font-weight:500;font-size:15px}
 nav a.on{background:var(--ink);color:#fff}
-h1{font-family:"Crimson Pro",serif;font-size:32px;margin:0 0 4px}
-h2{font-family:"Crimson Pro",serif;font-size:23px;margin:0}
+h1{font-family:"Montserrat",sans-serif;font-size:32px;margin:0 0 4px}
+h2{font-family:"Montserrat",sans-serif;font-size:23px;margin:0}
 .muted{color:var(--muted);font-size:14px}
-.btn{display:inline-block;border:0;padding:10px 20px;background:var(--ink);color:#fff;border-radius:999px;text-decoration:none;font:700 14px "DM Sans",sans-serif;cursor:pointer}
+.btn{display:inline-block;border:0;padding:10px 20px;background:var(--ink);color:#fff;border-radius:999px;text-decoration:none;font:700 14px "Montserrat",sans-serif;cursor:pointer}
 .btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
 .btn.danger{background:transparent;color:var(--bad);border:1.5px solid var(--bad)}
 .btn:disabled{opacity:.5;cursor:default}
 .panel{background:var(--card);border-radius:16px;padding:20px;box-shadow:0 4px 14px rgba(0,0,0,.06)}
 label{display:block;font-weight:700;font-size:14px;margin:14px 0 6px}
 label small{font-weight:400;color:var(--muted)}
-input[type=text],textarea,select{width:100%;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px;font:15px "DM Sans",sans-serif;color:var(--ink);background:#fff}
+input[type=text],textarea,select{width:100%;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px;font:15px "Montserrat",sans-serif;color:var(--ink);background:#fff}
 textarea{min-height:150px;line-height:1.45;resize:vertical}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
 .msg{font-size:14px;font-weight:700;min-height:20px}
@@ -306,7 +306,7 @@ ${GRID_CSS}
 #ask,#qrbox{position:fixed;inset:0;z-index:20;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)}
 #ask.on,#qrbox.on{display:flex;animation:askfade .15s ease-out}
 #ask .box,#qrbox .box{background:#fff;border-radius:20px;max-width:420px;width:100%;padding:24px 24px 20px;box-shadow:0 20px 60px rgba(0,0,0,.25);animation:askpop .18s ease-out}
-#ask h3,#qrbox h3{font-family:"Crimson Pro",serif;font-size:24px;font-weight:600;margin:0 0 8px}
+#ask h3,#qrbox h3{font-family:"Montserrat",sans-serif;font-size:24px;font-weight:600;margin:0 0 8px}
 #ask p{margin:0;color:#4a4749;font-size:15px;line-height:1.5}
 #ask .btns{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
 #ask .btn.danger.solid{background:var(--bad);color:#fff;border-color:var(--bad)}
@@ -444,8 +444,8 @@ function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) 
 .preview .shade{position:absolute;inset:0}
 .preview .txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:0 18px 16%;text-align:center}
 .preview .eb{letter-spacing:.3em;text-transform:uppercase;font-size:9px;opacity:.75;margin-bottom:6px}
-.preview .ti{font-family:"Crimson Pro",serif;font-weight:600;font-size:34px;line-height:1.05;white-space:pre-line}
-.preview .tg{font-family:"Crimson Pro",serif;font-style:italic;font-size:14px;opacity:.8;margin-top:6px}
+.preview .ti{font-family:"Montserrat",sans-serif;font-weight:600;font-size:34px;line-height:1.05;white-space:pre-line}
+.preview .tg{font-family:"Montserrat",sans-serif;font-style:italic;font-size:14px;opacity:.8;margin-top:6px}
 .preview .bt{margin-top:14px;border-radius:999px;padding:9px 22px;font-weight:700;font-size:12px}
 .preview.dark{color:#1d1b1c} .preview.dark .bt{background:#1d1b1c;color:#fff}
 .preview.light{color:#fff} .preview.light .bt{background:#fff;color:#1d1b1c}
@@ -551,7 +551,7 @@ label.check{display:flex;gap:8px;align-items:center;font-weight:500;padding:10px
 .actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px}
 details{margin:6px 0 22px}
 summary{cursor:pointer;font-weight:700;font-size:14px}
-pre{white-space:pre-wrap;background:#fff;border-radius:12px;padding:14px;font:13px/1.5 "DM Sans",sans-serif;color:#4a4749}
+pre{white-space:pre-wrap;background:#fff;border-radius:12px;padding:14px;font:13px/1.5 "Montserrat",sans-serif;color:#4a4749}
 .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:8px}
 </style>
 <div class="head"><div><h1>Looks</h1><span class="muted">The choices guests see on the booth. Changes apply from the next guest.</span></div>
@@ -613,7 +613,7 @@ function eventsPage() {
 .ev{display:block;text-decoration:none;color:inherit;margin-bottom:12px}
 .ev:hover{box-shadow:0 6px 20px rgba(0,0,0,.12)}
 .evtop{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:6px}
-h3{font:700 13px "DM Sans",sans-serif;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:26px 0 10px}
+h3{font:700 13px "Montserrat",sans-serif;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:26px 0 10px}
 .note{background:#fff;border-radius:12px;padding:12px 16px;font-size:14px;color:#4a4749;margin:14px 0}
 </style>
 <div class="head"><div><h1>Events</h1><span class="muted">Each event has its own cover, photos and shareable album.</span></div>
@@ -637,7 +637,7 @@ function eventForm(e = {}) {
 }
 const EVENT_FORM_CSS = `.three{display:grid;grid-template-columns:2fr 1fr 1fr;gap:0 14px}
 @media (max-width:640px){.three{grid-template-columns:1fr 1fr}.three>div:first-child{grid-column:1/-1}}
-input[type=date],input[type=time]{width:100%;padding:9px 12px;border:1.5px solid var(--line);border-radius:10px;font:15px "DM Sans",sans-serif;color:var(--ink);background:#fff}
+input[type=date],input[type=time]{width:100%;padding:9px 12px;border:1.5px solid var(--line);border-radius:10px;font:15px "Montserrat",sans-serif;color:var(--ink);background:#fff}
 .actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:18px}`;
 const EVENT_FORM_JS = `const $ = (id) => document.getElementById(id);
 const formData = () => ({ name: $('name').value, date: $('date').value, start: $('start').value, end: $('end').value, location: $('location').value, notes: $('notes').value });`;
@@ -732,16 +732,16 @@ if ($('claim')) $('claim').onclick = async () => { try{ await send(api + '/claim
 function albumPage(e, photos) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(e.name)} · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
-<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@500;600&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>
 :root{--ink:#1d1b1c;--muted:#6d6a6c}
 *{box-sizing:border-box}
-body{margin:0;background:#E7E6E7;color:var(--ink);font-family:"DM Sans",system-ui,sans-serif;padding:0 16px 60px}
+body{margin:0;background:#E7E6E7;color:var(--ink);font-family:"Montserrat",system-ui,sans-serif;padding:0 16px 60px}
 .wrap{max-width:1100px;margin:0 auto}
 header{text-align:center;padding:44px 0 26px}
 .eb{letter-spacing:.3em;text-transform:uppercase;font-size:11px;color:var(--muted)}
-h1{font-family:"Crimson Pro",serif;font-weight:600;font-size:clamp(34px,7vw,56px);line-height:1.05;margin:10px 0 8px}
-.sub{font-family:"Crimson Pro",serif;font-style:italic;font-size:18px;color:var(--muted)}
+h1{font-family:"Montserrat",sans-serif;font-weight:600;font-size:clamp(34px,7vw,56px);line-height:1.05;margin:10px 0 8px}
+.sub{font-family:"Montserrat",sans-serif;font-style:italic;font-size:18px;color:var(--muted)}
 .btn{display:inline-block;margin-top:20px;padding:12px 26px;background:var(--ink);color:#fff;border-radius:999px;text-decoration:none;font-weight:700;font-size:14px}
 .count{font-size:13px;color:var(--muted);margin-top:10px}
 footer{text-align:center;color:var(--muted);font-size:13px;margin-top:40px}
