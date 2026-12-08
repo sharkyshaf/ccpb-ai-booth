@@ -66,7 +66,7 @@ app.use("/photos", express.static(PHOTO_DIR, { maxAge: "7d" }));
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 13,
+    version: 14,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     uptimeSec: Math.round(process.uptime()), // drops to 0 after any restart or crash
