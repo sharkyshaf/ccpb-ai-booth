@@ -78,7 +78,9 @@ figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background
 figcaption{padding:8px 10px 2px;font-size:12px;color:#4a4749;line-height:1.4}
 .acts{display:flex;justify-content:space-between;align-items:center;padding:4px 10px 10px}
 a.dl{font-size:13px;font-weight:700;color:var(--ink)}
-.delp{border:0;background:none;padding:0;font:700 13px "DM Sans",sans-serif;color:#a1342d;cursor:pointer;text-decoration:underline}
+.acts{gap:12px} .acts a.dl{margin-right:auto}
+.delp,.qrp{border:0;background:none;padding:0;font:700 13px "DM Sans",sans-serif;color:#a1342d;cursor:pointer;text-decoration:underline}
+.qrp{color:var(--ink)}
 #lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
 #lb.on{display:flex}
 #lb img{max-width:100%;max-height:78vh;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
@@ -93,13 +95,13 @@ a.dl{font-size:13px;font-weight:700;color:var(--ink)}
 // canDelete = staff dashboard only (never on the public album)
 const photoCard = (p, thumbUrl, caption, canDelete = false) =>
   `<figure data-id="${p.id}"><button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
-${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}<div class="acts"><a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a>${canDelete ? `<button class="delp" data-id="${p.id}">Delete</button>` : ""}</div></figure>`;
+${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}<div class="acts"><a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a>${canDelete ? `<button class="qrp" data-id="${p.id}">QR</button><button class="delp" data-id="${p.id}">Delete</button>` : ""}</div></figure>`;
 
 // The full-screen viewer: tap a photo, then swipe / arrows to go through them.
 function viewerBlock(items, canDelete = false) {
   return `<div id="lb" role="dialog" aria-modal="true"><button class="close" aria-label="Close">✕</button>
 <button class="nav prev" aria-label="Previous">‹</button><img alt=""><button class="nav next" aria-label="Next">›</button>
-<div class="cap"></div><div class="row"><a class="btn dl2" download>Download</a>${canDelete ? `<button class="btn del2" style="background:transparent;color:#ffb4ad;border:1.5px solid #ffb4ad">Delete</button>` : ""}</div></div>
+<div class="cap"></div><div class="row"><a class="btn dl2" download>Download</a>${canDelete ? `<button class="btn qr2">QR</button><button class="btn del2" style="background:transparent;color:#ffb4ad;border:1.5px solid #ffb4ad">Delete</button>` : ""}</div></div>
 <script>
 (function(){
 const photos = ${jsonForScript(items)};
@@ -119,6 +121,9 @@ async function del(id){
   return true;
 }
 document.querySelectorAll('.delp').forEach(b => b.onclick = () => del(b.dataset.id));
+document.querySelectorAll('.qrp').forEach(b => b.onclick = () => showQr(b.dataset.id));
+const qr2 = lb.querySelector('.qr2');
+if (qr2) qr2.onclick = () => photos[cur] && showQr(photos[cur].id);
 const del2 = lb.querySelector('.del2');
 if (del2) del2.onclick = async () => { const id = photos[cur] && photos[cur].id; if (!id || !(await del(id))) return;
   if (!photos.length) hide(); else show(cur >= photos.length ? photos.length - 1 : cur); };
@@ -188,13 +193,17 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
 .tag{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:#efeeef;color:var(--muted)}
 .tag.on{background:#e3efe7;color:var(--ok)}
 ${GRID_CSS}
-#ask{position:fixed;inset:0;z-index:20;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)}
-#ask.on{display:flex;animation:askfade .15s ease-out}
-#ask .box{background:#fff;border-radius:20px;max-width:420px;width:100%;padding:24px 24px 20px;box-shadow:0 20px 60px rgba(0,0,0,.25);animation:askpop .18s ease-out}
-#ask h3{font-family:"Crimson Pro",serif;font-size:24px;font-weight:600;margin:0 0 8px}
+#ask,#qrbox{position:fixed;inset:0;z-index:20;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)}
+#ask.on,#qrbox.on{display:flex;animation:askfade .15s ease-out}
+#ask .box,#qrbox .box{background:#fff;border-radius:20px;max-width:420px;width:100%;padding:24px 24px 20px;box-shadow:0 20px 60px rgba(0,0,0,.25);animation:askpop .18s ease-out}
+#ask h3,#qrbox h3{font-family:"Crimson Pro",serif;font-size:24px;font-weight:600;margin:0 0 8px}
 #ask p{margin:0;color:#4a4749;font-size:15px;line-height:1.5}
 #ask .btns{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
 #ask .btn.danger.solid{background:var(--bad);color:#fff;border-color:var(--bad)}
+#qrbox .box{text-align:center}
+#qrbox img{width:240px;height:240px;display:block;margin:6px auto 10px;border-radius:10px;background:#f2f1f2}
+#qrbox .link{display:flex;gap:8px;margin:6px 0 4px} #qrbox .link input{flex:1;font-size:13px}
+#qrbox .btns{justify-content:center;flex-wrap:wrap}
 @keyframes askfade{from{opacity:0}} @keyframes askpop{from{transform:translateY(8px) scale(.97);opacity:0}}
 </style></head><body><div class="wrap">
 <div class="top"><div class="brand">Cetak Cetak · Dashboard</div>
@@ -203,6 +212,10 @@ ${body}
 </div>
 <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="askT"><div class="box"><h3 id="askT"></h3><p id="askP"></p>
 <div class="btns"><button class="btn ghost" id="askNo" type="button">Cancel</button><button class="btn" id="askYes" type="button">OK</button></div></div></div>
+<div id="qrbox" role="dialog" aria-modal="true" aria-labelledby="qrT"><div class="box"><h3 id="qrT">Guest QR</h3>
+<p class="muted" style="margin:0">Let the guest scan this to get their photo.</p><img id="qrImg" alt="QR code">
+<div class="link"><input type="text" id="qrLink" readonly><button class="btn ghost" id="qrCopy" type="button">Copy</button></div>
+<div class="btns"><a class="btn ghost" id="qrDl" download>Download QR</a><a class="btn ghost" id="qrOpen" target="_blank" rel="noopener">Open page</a><button class="btn" id="qrClose" type="button">Close</button></div></div></div>
 <script>
 // Our own confirm / message box (instead of the browser's grey pop-up).
 // ask({ title, text, ok: 'Delete', danger: true }) → true if they press the button, false if Cancel.
@@ -222,6 +235,20 @@ function ask(o){
   });
 }
 const tell = (title, text) => ask({ title, text, noCancel: true });
+// Show one photo's guest QR (same link as the QR on the booth screen).
+async function showQr(id){
+  const box = document.getElementById('qrbox'), $q = (x) => document.getElementById(x);
+  let d; try{ d = await fetch('/admin/api/photos/' + id + '/link').then(r => { if (!r.ok) throw 0; return r.json(); }); }
+  catch(e){ return tell('QR not available', 'This photo may have been deleted. Reload the page.'); }
+  $q('qrImg').src = '/admin/qr/' + id + '.png'; $q('qrLink').value = d.url; $q('qrOpen').href = d.url;
+  $q('qrDl').href = '/admin/qr/' + id + '.png?download=1'; $q('qrDl').download = 'qr-' + id + '.png'; $q('qrCopy').textContent = 'Copy';
+  box.classList.add('on');
+  const close = () => { box.classList.remove('on'); document.removeEventListener('keydown', key, true); };
+  const key = (e) => { if (e.key === 'Escape'){ e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  $q('qrClose').onclick = close; box.onclick = (e) => { if (e.target === box) close(); };
+  $q('qrCopy').onclick = async () => { try{ await navigator.clipboard.writeText(d.url); $q('qrCopy').textContent = 'Copied ✓'; }catch(e){ $q('qrLink').select(); } };
+}
 </script>
 <script>
 // Small helper for the forms: send JSON, show the result.
@@ -839,6 +866,25 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     for (const p of loose) writeMeta(p.id, { ...readMeta(p.id), id: p.id, eventId: e.id });
     console.log(`[admin] ${loose.length} photos added to event ${e.id}`);
     res.json({ ok: true, message: `Added ${loose.length} photo${loose.length === 1 ? "" : "s"} ✓` });
+  });
+
+  // A photo's guest link + QR picture (what the booth showed the guest)
+  const photoExists = (id) => id && fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`));
+  app.get("/admin/api/photos/:id/link", (req, res) => {
+    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+    if (!photoExists(id)) return res.status(404).json({ error: "Photo not found." });
+    res.json({ url: `${base(req)}/p/${id}` });
+  });
+  app.get("/admin/qr/:file", async (req, res, next) => {
+    const id = String(req.params.file).replace(/\.png$/, "").replace(/[^a-f0-9]/g, "");
+    if (!photoExists(id)) return res.status(404).end();
+    try {
+      const png = await QRCode.toBuffer(`${base(req)}/p/${id}`, { width: 600, margin: 2 });
+      if (req.query.download) res.attachment(`qr-${id}.png`);
+      res.type("png").send(png);
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Delete a photo: moved (not destroyed) to DATA_DIR/deleted, so a mistake can still be undone by hand.
