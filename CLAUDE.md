@@ -20,7 +20,8 @@
 - Decision (16 Nov 2026): modest-clothing rule applies ONLY to hijab wearers, not everyone. Don't change without asking Shaf.
 - Tested: demo mode end to end, simulated OpenRouter response, frame overlay, download page. **NOT yet tested against the real OpenRouter API** (no key yet).
 - Admin gallery (8 Dec 2026): `/admin` behind HTTP Basic auth (`ADMIN_PASSWORD`, any username; off if unset). Photos grouped by day (Malaysia time), thumbnails in `DATA_DIR/thumbs`, per-day zip at `/admin/zip?day=YYYY-MM-DD`. New photos save details to `DATA_DIR/meta/<id>.json` (theme, people, model, seconds); photos before 8 Dec have none.
-- Env vars: `ADMIN_PASSWORD`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `PUBLIC_URL`, `DATA_DIR`, `OPENROUTER_BASE_URL` (testing only), `PORT`.
+- Booth PIN lock (8 Dec 2026): `BOOTH_PIN` env (unset = open). Keypad screen `s-lock`; `POST /api/unlock` sets httpOnly cookie `ccpb_booth` = HMAC(BOOTH_PIN), 400 days, so changing the PIN re-locks all devices. `/api/generate` returns 401 `{locked:true}` without it. Wrong-PIN limit: 5/IP + 20 total per 10 min (in memory). `trust proxy` is 1 (real client IP). Guest `/p/` and `/photos/` stay public.
+- Env vars: `BOOTH_PIN`, `ADMIN_PASSWORD`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `PUBLIC_URL`, `DATA_DIR`, `OPENROUTER_BASE_URL` (testing only), `PORT`.
 
 ## Deployment (done 16 Nov 2026)
 - GitHub: https://github.com/sharkyshaf/ccpb-ai-booth (private, branch `main`). Railway auto-deploys on push (Railway GitHub app was given repo access).

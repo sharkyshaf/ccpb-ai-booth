@@ -32,6 +32,7 @@ const PHOTO_DIR = path.join(DATA_DIR, "photos");
 const META_DIR = path.join(DATA_DIR, "meta"); // photo details (theme, model, time) – not public
 const THUMB_DIR = path.join(DATA_DIR, "thumbs"); // small previews for the admin gallery
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || ""; // empty = admin gallery switched off
+const BOOTH_PIN = String(process.env.BOOTH_PIN || "").trim(); // empty = booth open to anyone (no PIN screen)
 const TIME_ZONE = "Asia/Kuala_Lumpur";
 const FRAME_PATH = path.join(__dirname, "public", "frame.png"); // optional branding frame
 const DEMO_MODE = !OPENROUTER_API_KEY;
@@ -52,22 +53,76 @@ function loadThemes() {
 }
 
 const app = express();
-app.set("trust proxy", true); // Railway sits in front of us; use its https address in QR links
+app.set("trust proxy", 1); // Railway sits in front of us: use its https address in QR links, and the real guest IP
 app.use(express.json({ limit: "15mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 app.use("/photos", express.static(PHOTO_DIR, { maxAge: "7d" }));
 
 app.get("/api/health", (req, res) => {
-  res.json({ ok: true, version: 10, demoMode: DEMO_MODE, model: DEMO_MODE ? null : OPENROUTER_MODEL });
+  res.json({ ok: true, version: 11, demoMode: DEMO_MODE, model: DEMO_MODE ? null : OPENROUTER_MODEL });
+});
+
+// ---------- Booth PIN lock ----------
+// Staff enter BOOTH_PIN once on the Roam; Chrome then keeps an unlock cookie for ~1 year.
+// Changing BOOTH_PIN in Railway locks every device again (old cookies stop working).
+const UNLOCK_COOKIE = "ccpb_booth";
+const unlockToken = () => crypto.createHmac("sha256", BOOTH_PIN).update("ccpb-booth-unlock-v1").digest("hex");
+const sameSecret = (a, b) => {
+  const h = (v) => crypto.createHash("sha256").update(String(v)).digest();
+  return crypto.timingSafeEqual(h(a), h(b));
+};
+function readCookie(req, name) {
+  for (const part of String(req.get("cookie") || "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return "";
+}
+const boothUnlocked = (req) => !BOOTH_PIN || sameSecret(readCookie(req, UNLOCK_COOKIE), unlockToken());
+
+// Wrong-PIN limits: 5 tries per device per 10 min, and 20 tries in total per 10 min
+// (so nobody can guess the PIN by switching phones). An already-unlocked Roam is never affected.
+const LOCKOUT_MS = 10 * 60 * 1000;
+const pinFails = new Map(); // ip -> { count, since }
+let allFails = { count: 0, since: Date.now() };
+function pinBlocked(ip) {
+  const now = Date.now();
+  if (now - allFails.since > LOCKOUT_MS) allFails = { count: 0, since: now };
+  const f = pinFails.get(ip);
+  if (f && now - f.since > LOCKOUT_MS) pinFails.delete(ip);
+  return (pinFails.get(ip)?.count || 0) >= 5 || allFails.count >= 20;
+}
+function recordPinFail(ip) {
+  const f = pinFails.get(ip) || { count: 0, since: Date.now() };
+  f.count++;
+  pinFails.set(ip, f);
+  allFails.count++;
+  if (pinFails.size > 5000) pinFails.clear(); // never let this grow without limit
+}
+
+app.post("/api/unlock", (req, res) => {
+  if (!BOOTH_PIN) return res.json({ ok: true });
+  if (pinBlocked(req.ip)) return res.status(429).json({ error: "Too many wrong PINs. Wait 10 minutes and try again." });
+  const pin = String(req.body?.pin || "").trim();
+  if (!pin || !sameSecret(pin, BOOTH_PIN)) {
+    recordPinFail(req.ip);
+    console.warn(`[unlock] wrong PIN from ${req.ip}`);
+    return res.status(401).json({ error: "Wrong PIN. Please try again." });
+  }
+  pinFails.delete(req.ip);
+  res.cookie(UNLOCK_COOKIE, unlockToken(), { httpOnly: true, sameSite: "lax", secure: req.secure, maxAge: 400 * 24 * 60 * 60 * 1000, path: "/" });
+  console.log(`[unlock] booth unlocked from ${req.ip}`);
+  res.json({ ok: true });
 });
 
 app.get("/api/themes", (req, res) => {
   const themes = loadThemes().map(({ id, name, subtitle, maxPeople }) => ({ id, name, subtitle, maxPeople }));
-  res.json({ themes, demoMode: DEMO_MODE });
+  res.json({ themes, demoMode: DEMO_MODE, locked: !boothUnlocked(req) });
 });
 
 app.post("/api/generate", async (req, res) => {
   const started = Date.now();
+  if (!boothUnlocked(req)) return res.status(401).json({ error: "This booth is locked. Staff: enter the booth PIN.", locked: true });
   try {
     const { image, themeId, people, model } = req.body || {};
     const useModel = ALLOWED_MODELS.includes(model) ? model : OPENROUTER_MODEL;

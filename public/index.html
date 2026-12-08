@@ -50,10 +50,28 @@
   #fs{position:fixed;bottom:1.5vh;right:2vw;opacity:.25;background:none;border:0;font-size:4vw;z-index:5}
   .back{position:fixed;top:3vh;left:4vw;background:none;border:0;font-size:3.2vw;color:var(--muted);font-family:inherit}
   .err{color:#a1342d;font-size:3.4vw;max-width:80vw}
+  /* PIN lock (staff only) */
+  .dots{display:flex;gap:3vw;justify-content:center;margin:1vh 0 4vh;min-height:4vw}
+  .dots i{width:3.2vw;height:3.2vw;border-radius:50%;border:2px solid var(--ink)}
+  .dots i.on{background:var(--ink)}
+  .keypad{display:grid;grid-template-columns:repeat(3,17vw);gap:2.4vw;justify-content:center}
+  .key{height:12vw;border:2px solid var(--line);border-radius:24px;background:var(--card);font-family:"Crimson Pro",serif;font-size:6vw;font-weight:600;color:var(--ink);cursor:pointer}
+  .key:active{border-color:var(--gold)}
+  .key.small{font-family:"DM Sans";font-size:3vw;font-weight:700}
+  #pinMsg{min-height:4vh;margin-top:2vh}
 </style>
 </head>
 <body>
 <div id="demo">DEMO MODE – no AI key set. Photos are only tinted, not AI-generated.</div>
+
+<!-- 0. Staff PIN (only when the booth is locked) -->
+<section class="screen" id="s-lock">
+  <div class="eyebrow">Staff only</div>
+  <h2>Enter booth PIN</h2>
+  <div class="dots" id="pinDots"></div>
+  <div class="keypad" id="keypad"></div>
+  <div class="err" id="pinMsg"></div>
+</section>
 
 <!-- 1. Start -->
 <section class="screen active" id="s-start">
@@ -123,6 +141,7 @@ async function init(){
     const r = await fetch('/api/themes'); const d = await r.json();
     state.themes = d.themes;
     if (d.demoMode) document.getElementById('demo').style.display = 'block';
+    if (d.locked) showLock();
     document.getElementById('themeList').innerHTML = d.themes.map(t =>
       `<div class="theme" onclick="pickTheme('${t.id}')"><b>${t.name}</b><span>${t.subtitle||''}</span></div>`).join('');
   }catch(e){ showError('Cannot reach the booth server. Check the internet connection.'); }
@@ -194,6 +213,7 @@ async function generate(){
     const r = await fetch('/api/generate', { method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ image: state.lastPhoto, themeId: state.theme.id, people: state.people }) });
     const d = await r.json();
+    if (d.locked) { stopCam(); return showLock(); }
     if (!r.ok) throw new Error(d.error || 'Something went wrong.');
     document.getElementById('result').src = d.imageUrl;
     document.getElementById('qr').src = d.qr;
@@ -209,7 +229,7 @@ function showError(m){ stopCam(); document.getElementById('errMsg').textContent 
 // Return to start screen if nobody touches the booth for a while
 function resetIdle(screen){
   clearTimeout(idleTimer);
-  if (screen === 's-start' || screen === 's-loading') return;
+  if (screen === 's-start' || screen === 's-loading' || screen === 's-lock') return;
   idleTimer = setTimeout(finish, screen === 's-result' ? 120000 : 60000);
 }
 document.addEventListener('pointerdown', () => {
@@ -221,6 +241,32 @@ function toggleFS(){
 }
 async function keepAwake(){ try{ await navigator.wakeLock?.request('screen'); }catch(e){} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+
+// ---------- Staff PIN lock ----------
+let pin = '';
+function showLock(msg){
+  pin = ''; drawDots(); document.getElementById('pinMsg').textContent = msg || '';
+  go('s-lock');
+}
+function drawDots(){ document.getElementById('pinDots').innerHTML = Array.from({length: Math.max(pin.length, 4)}, (_, i) => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join(''); }
+document.getElementById('keypad').innerHTML = ['1','2','3','4','5','6','7','8','9','⌫','0','OK']
+  .map(k => `<button class="key${k.length > 1 ? ' small' : ''}" onclick="pinKey('${k}')">${k}</button>`).join('');
+function pinKey(k){
+  document.getElementById('pinMsg').textContent = '';
+  if (k === '⌫') pin = pin.slice(0, -1);
+  else if (k === 'OK') return unlock();
+  else if (pin.length < 12) pin += k;
+  drawDots();
+}
+async function unlock(){
+  if (!pin) return;
+  try{
+    const r = await fetch('/api/unlock', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pin }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return showLock(d.error || 'Wrong PIN. Please try again.');
+    pin = ''; go('s-start');
+  }catch(e){ showLock('Cannot reach the booth server. Check the internet connection.'); }
+}
 
 init();
 </script>

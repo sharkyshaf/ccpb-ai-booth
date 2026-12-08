@@ -31,6 +31,7 @@ Guest phone ──scans QR──▶ /p/<id> download page
 | `OPENROUTER_MODEL` | `google/gemini-3.1-flash-image` | Default (fastest, ~9s). Alternatives: `google/gemini-3-pro-image` (~20s), `openai/gpt-5.4-image-2` (best likeness, ~80s). `openai/gpt-5-image` no longer works. Check the exact model name on openrouter.ai/models. |
 | `PUBLIC_URL` | `https://ccpb-booth.up.railway.app` | Your Railway web address, so QR codes point to the right place. |
 | `DATA_DIR` | `/data` | Only if you add a Railway Volume (see step 5). |
+| `BOOTH_PIN` | (6+ digits) | Locks the booth. Staff type it once on the Roam; Chrome remembers it ~1 year. Phones without it can't make photos. Change it to lock every device again. |
 | `ADMIN_PASSWORD` | (your choice) | Turns on the photo gallery at `/admin`. Browser asks for a username (type anything) and this password. |
 
 ## Put it online (Railway) – one-time setup
