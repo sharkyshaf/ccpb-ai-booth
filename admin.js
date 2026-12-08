@@ -9,7 +9,7 @@ import sharp from "sharp";
 import archiver from "archiver";
 import QRCode from "qrcode";
 import {
-  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR,
+  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
   loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
 } from "./store.js";
@@ -76,7 +76,9 @@ figure{margin:0;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 
 .open{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
 figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background:#f2f1f2}
 figcaption{padding:8px 10px 2px;font-size:12px;color:#4a4749;line-height:1.4}
-a.dl{display:block;padding:4px 10px 10px;font-size:13px;font-weight:700;color:var(--ink)}
+.acts{display:flex;justify-content:space-between;align-items:center;padding:4px 10px 10px}
+a.dl{font-size:13px;font-weight:700;color:var(--ink)}
+.delp{border:0;background:none;padding:0;font:700 13px "DM Sans",sans-serif;color:#a1342d;cursor:pointer;text-decoration:underline}
 #lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
 #lb.on{display:flex}
 #lb img{max-width:100%;max-height:78vh;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
@@ -88,25 +90,38 @@ a.dl{display:block;padding:4px 10px 10px;font-size:13px;font-weight:700;color:va
 #lb .btn{background:#fff;color:var(--ink)}`;
 
 // One photo card. i = its place in the viewer list.
-const photoCard = (p, i, thumbUrl, caption) =>
-  `<figure><button class="open" data-i="${i}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
-${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}<a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a></figure>`;
+// canDelete = staff dashboard only (never on the public album)
+const photoCard = (p, thumbUrl, caption, canDelete = false) =>
+  `<figure data-id="${p.id}"><button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
+${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}<div class="acts"><a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a>${canDelete ? `<button class="delp" data-id="${p.id}">Delete</button>` : ""}</div></figure>`;
 
 // The full-screen viewer: tap a photo, then swipe / arrows to go through them.
-function viewerBlock(items) {
+function viewerBlock(items, canDelete = false) {
   return `<div id="lb" role="dialog" aria-modal="true"><button class="close" aria-label="Close">✕</button>
 <button class="nav prev" aria-label="Previous">‹</button><img alt=""><button class="nav next" aria-label="Next">›</button>
-<div class="cap"></div><div class="row"><a class="btn dl2" download>Download</a></div></div>
+<div class="cap"></div><div class="row"><a class="btn dl2" download>Download</a>${canDelete ? `<button class="btn del2" style="background:transparent;color:#ffb4ad;border:1.5px solid #ffb4ad">Delete</button>` : ""}</div></div>
 <script>
 (function(){
 const photos = ${jsonForScript(items)};
 const lb = document.getElementById('lb'), img = lb.querySelector('img'), cap = lb.querySelector('.cap'), dl = lb.querySelector('.dl2');
 let cur = 0;
-function show(i){ cur = (i + photos.length) % photos.length; const p = photos[cur];
+function show(i){ if (!photos.length) return; cur = (i + photos.length) % photos.length; const p = photos[cur];
   img.src = p.src; cap.textContent = (p.caption ? p.caption + '  ' : '') + '(' + (cur + 1) + ' of ' + photos.length + ')'; dl.href = p.src; dl.download = 'cetakcetak-' + p.id + '.jpg';
   lb.classList.add('on'); }
 function hide(){ lb.classList.remove('on'); img.removeAttribute('src'); }
-document.querySelectorAll('.open').forEach(b => b.onclick = () => show(+b.dataset.i));
+document.querySelectorAll('.open').forEach(b => b.onclick = () => show(photos.findIndex(p => p.id === b.dataset.id)));
+// Delete (dashboard only): photo moves to the server's "deleted" folder and disappears from every page.
+async function del(id){
+  if (!confirm("Delete this photo? It disappears from the dashboard and the album, and the guest's QR link stops working.")) return false;
+  try{ await send('/admin/api/photos/' + id + '/delete', {}); }catch(e){ alert(e.message); return false; }
+  document.querySelectorAll('figure[data-id="' + id + '"]').forEach(f => f.remove());
+  const i = photos.findIndex(p => p.id === id); if (i >= 0) photos.splice(i, 1);
+  return true;
+}
+document.querySelectorAll('.delp').forEach(b => b.onclick = () => del(b.dataset.id));
+const del2 = lb.querySelector('.del2');
+if (del2) del2.onclick = async () => { const id = photos[cur] && photos[cur].id; if (!id || !(await del(id))) return;
+  if (!photos.length) hide(); else show(cur >= photos.length ? photos.length - 1 : cur); };
 lb.querySelector('.prev').onclick = () => show(cur - 1);
 lb.querySelector('.next').onclick = () => show(cur + 1);
 lb.querySelector('.close').onclick = hide;
@@ -219,7 +234,7 @@ function photosPage(req) {
     .map(([day, list]) => {
       const n = perDay.get(day);
       return `<section><div class="dayhead"><h2>${escapeHtml(dayLabel(list[0].date))}</h2><span class="muted">${n} photo${n === 1 ? "" : "s"}</span>
-<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a></div><div class="grid">${list.map((p) => photoCard(p, p.i, `/admin/thumb/${p.id}`, caption(p))).join("")}</div></section>`;
+<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a></div><div class="grid">${list.map((p) => photoCard(p, `/admin/thumb/${p.id}`, caption(p), true)).join("")}</div></section>`;
     })
     .join("");
 
@@ -243,7 +258,7 @@ function photosPage(req) {
 ${all.length ? `<a class="btn ghost" href="/admin/zip">Download everything (zip)</a>` : ""}</div>
 ${sections || `<p class="empty muted">No photos yet.</p>`}
 ${pager}
-${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: `${dayLabel(p.date)} · ${caption(p)}` })))}`
+${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: `${dayLabel(p.date)} · ${caption(p)}` })), true)}`
   );
 }
 
@@ -527,8 +542,8 @@ ${e.albumOn ? `<div class="linkbox"><input type="text" id="albumUrl" readonly va
 <div class="photoshead"><h2>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"}</span>
 ${photos.length ? `<a class="btn" href="/admin/events/${e.id}/zip">Download all (zip)</a>` : ""}</div>
 ${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
-${photos.length ? `<div class="grid">${photos.map((p, i) => photoCard(p, i, `/admin/thumb/${p.id}`, photoCaption(p))).join("")}</div>` : `<p class="muted">No photos yet. Photos taken on the booth during the event appear here.</p>`}
-${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: photoCaption(p) })))}
+${photos.length ? `<div class="grid">${photos.map((p) => photoCard(p, `/admin/thumb/${p.id}`, photoCaption(p), true)).join("")}</div>` : `<p class="muted">No photos yet. Photos taken on the booth during the event appear here.</p>`}
+${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: photoCaption(p) })), true)}
 <script>${EVENT_FORM_JS}
 const api = '/admin/api/events/${e.id}';
 $('save').onclick = async () => { $('save').disabled = true; try{ await send(api, formData(), $('msg')); setTimeout(() => location.reload(), 600); }catch(e){} finally{ $('save').disabled = false; } };
@@ -568,7 +583,7 @@ ${GRID_CSS}
 <div class="sub">${escapeHtml(dayLabel(new Date(eventTimes(e).start)))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
 ${photos.length ? `<a class="btn" href="/album/${e.albumToken}/zip">Download all photos</a><div class="count">${photos.length} photo${photos.length === 1 ? "" : "s"} · tap a photo to view it large</div>` : `<p class="count">Photos will appear here during the event.</p>`}
 </header>
-<div class="grid">${photos.map((p, i) => photoCard(p, i, `/album/${e.albumToken}/thumb/${p.id}`, "")).join("")}</div>
+<div class="grid">${photos.map((p) => photoCard(p, `/album/${e.albumToken}/thumb/${p.id}`, "")).join("")}</div>
 <footer>Cetak Cetak Photobooth · cetakcetakphotobooth.com</footer></div>
 ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: "" })))}
 </body></html>`;
@@ -794,6 +809,20 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     for (const p of loose) writeMeta(p.id, { ...readMeta(p.id), id: p.id, eventId: e.id });
     console.log(`[admin] ${loose.length} photos added to event ${e.id}`);
     res.json({ ok: true, message: `Added ${loose.length} photo${loose.length === 1 ? "" : "s"} ✓` });
+  });
+
+  // Delete a photo: moved (not destroyed) to DATA_DIR/deleted, so a mistake can still be undone by hand.
+  app.post("/admin/api/photos/:id/delete", sameSiteJson, (req, res) => {
+    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+    const src = path.join(PHOTO_DIR, `${id}.jpg`);
+    if (!id || !fs.existsSync(src)) return res.status(404).json({ error: "That photo is already gone. Reload the page." });
+    fs.renameSync(src, path.join(DELETED_DIR, `${id}.jpg`));
+    const meta = path.join(META_DIR, `${id}.json`);
+    if (fs.existsSync(meta)) fs.renameSync(meta, path.join(DELETED_DIR, `${id}.json`));
+    fs.rmSync(path.join(THUMB_DIR, `${id}.jpg`), { force: true });
+    metaCache.delete(id);
+    console.log(`[admin] photo deleted: ${id}`);
+    res.json({ ok: true, message: "Deleted" });
   });
 
   // ----- Public album (anyone with the secret link, only while sharing is on) -----

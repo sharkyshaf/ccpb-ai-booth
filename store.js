@@ -13,11 +13,12 @@ export const PHOTO_DIR = path.join(DATA_DIR, "photos");
 export const META_DIR = path.join(DATA_DIR, "meta"); // photo details (theme, model, time) – not public
 export const THUMB_DIR = path.join(DATA_DIR, "thumbs"); // small previews for the dashboard
 export const ASSET_DIR = path.join(DATA_DIR, "assets"); // event cover images (public, served at /cover)
+export const DELETED_DIR = path.join(DATA_DIR, "deleted"); // photos staff deleted (kept here, not shown anywhere)
 const THEMES_FILE = path.join(DATA_DIR, "themes.json");
 const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const STARTER_THEMES = path.join(__dirname, "themes.json"); // the looks the booth started with
 
-for (const d of [PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR]) fs.mkdirSync(d, { recursive: true });
+for (const d of [PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR]) fs.mkdirSync(d, { recursive: true });
 
 // Write to a temp file first, then swap it in, so a crash mid-save never leaves a broken file.
 function writeJsonSafely(file, data) {
