@@ -23,6 +23,11 @@ const PORT = process.env.PORT || 3000;
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || ""; // empty = DEMO MODE
 const OPENROUTER_BASE_URL = (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "");
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "google/gemini-3.1-flash-image";
+// Backup: if the main model fails or is too slow on a photo, try this one before showing the guest an error.
+// Set FALLBACK_MODEL to "none" in Railway to switch the backup off.
+const FALLBACK_MODEL = (process.env.FALLBACK_MODEL || "google/gemini-3-pro-image").trim();
+const MAIN_TIMEOUT_MS = 60_000; // main model normally takes ~10s; after 60s we give up and use the backup
+const FALLBACK_TIMEOUT_MS = 100_000;
 // Models a request may pick for side-by-side testing (booth screen always uses the default).
 const ALLOWED_MODELS = [
   "openai/gpt-5.4-image-2",
@@ -66,9 +71,10 @@ app.use("/photos", express.static(PHOTO_DIR, { maxAge: "7d" }));
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 14,
+    version: 15,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
+    fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
     uptimeSec: Math.round(process.uptime()), // drops to 0 after any restart or crash
     memMB: Math.round(process.memoryUsage().rss / 1048576),
     generating: inFlight,
@@ -141,7 +147,9 @@ app.post("/api/generate", async (req, res) => {
   if (!boothUnlocked(req)) return res.status(401).json({ error: "This booth is locked. Staff: enter the booth PIN.", locked: true });
   try {
     const { image, themeId, people, model } = req.body || {};
-    const useModel = ALLOWED_MODELS.includes(model) ? model : OPENROUTER_MODEL;
+    const pickedModel = ALLOWED_MODELS.includes(model) ? model : null; // only side-by-side tests pick a model
+    let useModel = pickedModel || OPENROUTER_MODEL;
+    let usedFallback = false;
     if (!image || !image.startsWith("data:image/")) {
       return res.status(400).json({ error: "No photo received." });
     }
@@ -155,7 +163,16 @@ app.post("/api/generate", async (req, res) => {
     if (DEMO_MODE) {
       resultBuffer = await demoTransform(image);
     } else {
-      resultBuffer = await callOpenRouter(image, prompt, useModel);
+      try {
+        resultBuffer = await callOpenRouter(image, prompt, useModel, pickedModel ? 170_000 : MAIN_TIMEOUT_MS);
+      } catch (err) {
+        // A model picked on purpose for testing gets no backup, so the test shows that model's real result.
+        if (pickedModel || !canUseBackup(err)) throw err;
+        console.warn(`[generate] ${useModel} failed (${String(err.message).slice(0, 200)}) – trying backup ${FALLBACK_MODEL}`);
+        useModel = FALLBACK_MODEL;
+        usedFallback = true;
+        resultBuffer = await callOpenRouter(image, prompt, useModel, FALLBACK_TIMEOUT_MS);
+      }
     }
 
     const finalBuffer = await applyFrame(resultBuffer);
@@ -164,15 +181,15 @@ app.post("/api/generate", async (req, res) => {
     const seconds = Math.round((Date.now() - started) / 1000);
     fs.writeFileSync(
       path.join(META_DIR, `${id}.json`),
-      JSON.stringify({ id, createdAt: new Date().toISOString(), themeId: theme.id, themeName: theme.name, people: peopleCount, model: DEMO_MODE ? "demo" : useModel, seconds })
+      JSON.stringify({ id, createdAt: new Date().toISOString(), themeId: theme.id, themeName: theme.name, people: peopleCount, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
     );
 
     const base = PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
     const shareUrl = `${base}/p/${id}`;
     const qr = await QRCode.toDataURL(shareUrl, { margin: 1, width: 400 });
 
-    console.log(`[generate] model=${DEMO_MODE ? "demo" : useModel} theme=${theme.id} people=${peopleCount} id=${id} ${((Date.now() - started) / 1000).toFixed(1)}s`);
-    res.json({ id, model: DEMO_MODE ? null : useModel, imageUrl: `/photos/${id}.jpg`, shareUrl, qr, seconds });
+    console.log(`[generate] model=${DEMO_MODE ? "demo" : useModel}${usedFallback ? " (backup)" : ""} theme=${theme.id} people=${peopleCount} id=${id} ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    res.json({ id, model: DEMO_MODE ? null : useModel, usedFallback, imageUrl: `/photos/${id}.jpg`, shareUrl, qr, seconds });
   } catch (err) {
     console.error("[generate] failed:", err.message);
     res.status(500).json({ error: friendlyError(err), detail: String(err.message).slice(0, 500) });
@@ -245,7 +262,7 @@ app.get("/admin", (req, res) => {
     .map(([day, list]) => {
       const cards = list
         .map((p) => {
-          const details = [timeLabel(p.date), p.themeName, p.people ? `${p.people} pax` : "", modelShort(p.model), p.seconds != null ? `${p.seconds}s` : ""]
+          const details = [timeLabel(p.date), p.themeName, p.people ? `${p.people} pax` : "", modelShort(p.model) + (p.usedFallback ? " (backup)" : ""), p.seconds != null ? `${p.seconds}s` : ""]
             .filter(Boolean)
             .map(escapeHtml)
             .join(" · ");
@@ -333,9 +350,16 @@ app.get("/admin/zip", (req, res) => {
 });
 
 // ---------- AI call ----------
-async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL) {
+// Worth trying the backup model? Not for key or credit problems (the backup would fail the same way).
+function canUseBackup(err) {
+  if (!FALLBACK_MODEL || FALLBACK_MODEL === "none" || FALLBACK_MODEL === OPENROUTER_MODEL) return false;
+  if ([401, 402, 403].includes(err.status)) return false;
+  return true; // model refused / returned no image, too slow, overloaded (429), provider down (5xx), network blip
+}
+
+async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, timeoutMs = 170_000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 170_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const r = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
       method: "POST",
