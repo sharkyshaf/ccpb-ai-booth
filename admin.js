@@ -1,4 +1,4 @@
-// Staff dashboard at /admin (password protected): Events · Photos · Looks · Default cover.
+// Staff dashboard at /admin (password protected): Events · All photos · AI looks · Start screen · Archive.
 // Browser asks for a username + password. Username can be anything; password = ADMIN_PASSWORD.
 // Also the public event album at /album/<secret link> (only when staff switch sharing on).
 
@@ -115,103 +115,155 @@ function deleteForever(id) {
   console.log(`[archive] photo ${id} deleted forever`);
   return true;
 }
-// Small line linking to the archive, e.g. on the Photos tab and each event
+// Small line linking to the archive, e.g. on All photos and each event
 const archiveNote = (list, eventId) =>
   list.length
-    ? `<a class="archnote" href="/admin/archive${eventId ? `?event=${eventId}` : ""}">🗂 ${list.length} photo${list.length === 1 ? " is" : "s are"} in the Archive${
+    ? `<a class="archnote" href="/admin/archive${eventId ? `?event=${eventId}` : ""}">${ICON.archive} ${list.length} photo${list.length === 1 ? " is" : "s are"} in the Archive${
         list.some((p) => p.reason === "guest") ? ` (${list.filter((p) => p.reason === "guest").length} by guest request)` : ""
-      } – view / restore</a>`
+      } · view or restore ›</a>`
     : "";
 
-function archivePage(req) {
-  const eventId = String(req.query.event || "");
-  const ev = eventId ? loadEvents().find((e) => e.id === eventId) : null;
-  const list = listArchived().filter((p) => !ev || p.eventId === ev.id);
-  const when = (d) => `${dayLabel(d)}, ${timeLabel(d)}`;
-  const cards = list
-    .map(
-      (p) => `<figure data-id="${p.id}"><div class="why ${p.reason}">${p.reason === "guest" ? "Guest asked to delete" : "Deleted by staff"}</div>
-<button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="/admin/archive/thumb/${p.id}" alt=""></button>
-<figcaption>${escapeHtml([p.eventName, `taken ${timeLabel(p.date)}, ${dayLabel(p.date)}`].filter(Boolean).join(" · "))}<br><span class="muted">Archived ${escapeHtml(when(p.archivedAt))}</span></figcaption>
-<div class="acts"><a class="dl" href="/admin/archive/photo/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a><button class="restore" data-id="${p.id}">Restore</button><button class="delp forever" data-id="${p.id}">Delete forever</button></div></figure>`
-    )
-    .join("");
-  return page(
-    "Archive",
-    "archive",
-    `<style>
-.why{font:700 12px "Montserrat",sans-serif;padding:6px 10px;background:#efeeef;color:var(--muted)}
-.why.guest{background:#f8e5e3;color:#a1342d}
-.restore{border:0;background:none;padding:0;font:700 13px "Montserrat",sans-serif;color:var(--ok);cursor:pointer;text-decoration:underline}
-.intro{max-width:760px}
-</style>
-${ev ? `<a class="muted" href="/admin/events/${ev.id}">‹ Back to ${escapeHtml(ev.name)}</a>` : ""}
-<h1>Archive${ev ? ` – ${escapeHtml(ev.name)}` : ""}</h1>
-<p class="muted intro">Photos deleted by staff, or removed because the guest pressed “Request deletion” on their QR page. They are hidden everywhere (dashboard, event album, guest link) but kept here in case of a mistake.
-<b>Restore</b> puts a photo back in its event and album. <b>Delete forever</b> removes it completely.${ev ? ` <a href="/admin/archive">See the whole archive</a>` : ""}</p>
-${list.length ? `<div class="grid" style="margin-top:18px">${cards}</div>` : `<p class="muted" style="margin-top:30px">The archive is empty.</p>`}
-${viewerBlock(list.map((p) => ({ src: `/admin/archive/photo/${p.id}.jpg`, id: p.id, caption: `${p.reason === "guest" ? "Guest asked to delete" : "Deleted by staff"} · ${when(p.archivedAt)}` })))}
-<script>
-document.querySelectorAll('.restore').forEach(b => b.onclick = async () => {
-  if (!(await ask({ title: 'Restore this photo?', text: 'It goes back into its event, the shared album and the guest QR link.', ok: 'Restore' }))) return;
-  try{ await send('/admin/api/archive/' + b.dataset.id + '/restore', {}); document.querySelector('figure[data-id="' + b.dataset.id + '"]').remove(); }catch(e){ tell('Could not restore', e.message); }
-});
-document.querySelectorAll('.forever').forEach(b => b.onclick = async () => {
-  if (!(await ask({ title: 'Delete forever?', text: 'This photo will be removed completely and can never be recovered.', ok: 'Delete forever', danger: true }))) return;
-  try{ await send('/admin/api/archive/' + b.dataset.id + '/forever', {}); document.querySelector('figure[data-id="' + b.dataset.id + '"]').remove(); }catch(e){ tell('Could not delete', e.message); }
-});
-</script>`
-  );
-}
-
 const modelShort = (m) => (m ? String(m).split("/").pop() : "");
+// Full details (for the big viewer): time · look · people · model · seconds
 const photoCaption = (p) =>
-  [timeLabel(p.date), p.themeName, p.people ? `${p.people} pax` : "", p.model ? modelShort(p.model) + (p.usedFallback ? " (backup)" : "") : "", p.seconds != null ? `${p.seconds}s` : ""]
+  [timeLabel(p.date), p.themeName, p.people ? peopleLabel(p.people) : "", p.model ? modelShort(p.model) + (p.usedFallback ? " (backup)" : "") : "", p.seconds != null ? `${p.seconds}s` : ""]
     .filter(Boolean)
     .join(" · ");
+const peopleLabel = (n) => `${n} ${n == 1 ? "person" : "people"}`;
 const eventWhen = (e) => {
   const { start, end } = eventTimes(e);
   return `${dayLabel(new Date(start))} · ${timeLabel(new Date(start))} – ${timeLabel(new Date(end))}`;
 };
 
-// ---------- Photo grid + big viewer (used by Photos, each event, and the public album) ----------
+// ---------- Icons (simple line drawings, so buttons look the same everywhere) ----------
+const svg = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  download: svg(`<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>`),
+  qr: svg(`<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18v2M18 14h2"/>`),
+  trash: svg(`<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>`),
+  restore: svg(`<path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v5h5"/>`),
+  tick: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>`,
+  archive: svg(`<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9"/><path d="M10 13h4"/>`),
+};
+
+// ---------- Page title row (same on every dashboard page) ----------
+// back = optional link shown above the title, actions = buttons on the right
+const pageHead = (title, sub = "", actions = "", back = "") =>
+  `${back ? `<a class="back" href="${back.href}">‹ ${escapeHtml(back.label)}</a>` : ""}
+<div class="phead"><div class="ptitle"><h1>${escapeHtml(title)}</h1>${sub ? `<p class="muted">${sub}</p>` : ""}</div>${actions ? `<div class="pact">${actions}</div>` : ""}</div>`;
+
+// ---------- Photo grid + big viewer (used by All photos, each event, the Archive and the public album) ----------
 const GRID_CSS = `
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
-figure{margin:0;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.08)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+figure{position:relative;margin:0;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.08);display:flex;flex-direction:column;transition:box-shadow .15s}
 .open{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
 figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background:#f2f1f2}
-figcaption{padding:8px 10px 2px;font-size:12px;color:#4a4749;line-height:1.4}
-.acts{display:flex;flex-wrap:wrap;align-items:center;padding:4px 10px 10px}
-a.dl{font-size:13px;font-weight:700;color:var(--ink)}
-figure.req{outline:3px solid var(--bad,#a1342d);outline-offset:-3px}
-.reqtag{background:#a1342d;color:#fff;font:700 12px "Montserrat",sans-serif;padding:6px 10px}
-.reqbar{background:#f8e5e3;color:#7a231d;border-radius:12px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:14px 0;font-size:14px}
-.reqbar .btn{background:#a1342d}
-.acts{gap:6px 12px}
-.archnote{display:inline-block;margin:10px 0 0;font-size:14px;color:var(--muted)} .acts a.dl{margin-right:auto}
-.delp,.qrp{border:0;background:none;padding:0;font:700 13px "Montserrat",sans-serif;color:#a1342d;cursor:pointer;text-decoration:underline}
-.qrp{color:var(--ink)}
+.info{padding:9px 10px 2px;min-width:0;flex:1}
+.info b{display:block;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.info .sub{font-size:12px;color:var(--muted);line-height:1.4}
+.chip{display:inline-block;max-width:100%;margin-top:5px;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:#efeeef;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
+.chip.guest{background:#f8e5e3;color:#a1342d}
+.chip.ev{background:#f4ecdf;color:#8a6a35}
+.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:4px;padding:6px 8px 8px}
+.act{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:7px 2px 6px;border:0;border-radius:8px;background:#f4f3f4;color:var(--ink);font:600 11px "Montserrat",sans-serif;text-decoration:none;cursor:pointer;line-height:1.1;text-align:center}
+.act:hover{background:#e8e7e8}
+.act.red{color:#a1342d} .act.green{color:#2f7a4a}
+.acts.one .act{flex-direction:row;gap:6px;font-size:13px;padding:9px}
+.tick{position:absolute;top:8px;left:8px;z-index:1;width:30px;height:30px;border-radius:50%;border:2px solid #fff;background:rgba(29,27,28,.28);color:#fff;box-shadow:0 1px 5px rgba(0,0,0,.35);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.tick svg{opacity:0}
+.tick:hover{background:rgba(29,27,28,.5)}
+figure.sel{box-shadow:0 0 0 3px var(--ink),0 6px 18px rgba(0,0,0,.18)}
+figure.sel .tick{background:var(--ink)} figure.sel .tick svg{opacity:1}
+figure.sel img{opacity:.82}
+body.selecting .open{cursor:pointer}
+.archnote{display:inline-flex;align-items:center;gap:6px;margin:4px 0 0;font-size:14px;color:var(--muted);text-decoration:none}
+.archnote:hover{color:var(--ink)}
 #lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
 #lb.on{display:flex}
 #lb img{max-width:100%;max-height:78vh;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
 #lb .cap{color:#e7e6e7;font-size:14px;margin:12px 0;text-align:center}
-#lb .row{display:flex;gap:10px;align-items:center}
+#lb .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
 #lb .nav{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.12);color:#fff;border:0;width:48px;height:64px;border-radius:12px;font-size:30px;cursor:pointer}
 #lb .prev{left:12px} #lb .next{right:12px}
 #lb .close{position:absolute;top:14px;right:16px;background:none;border:0;color:#fff;font-size:30px;cursor:pointer}
-#lb .btn{background:#fff;color:var(--ink)}`;
+#lb .btn{background:#fff;color:var(--ink);display:inline-flex;align-items:center;gap:6px}`;
 
-// One photo card. i = its place in the viewer list.
-// canDelete = staff dashboard only (never on the public album)
-const photoCard = (p, thumbUrl, caption, canDelete = false) =>
-  `<figure data-id="${p.id}"><button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>
-${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}<div class="acts"><a class="dl" href="/photos/${p.id}.jpg" download="cetakcetak-${p.id}.jpg">Download</a>${canDelete ? `<button class="qrp" data-id="${p.id}">QR</button><button class="delp" data-id="${p.id}">Delete</button>` : ""}</div></figure>`;
+// One photo card.
+// mode: "photos" (All photos – shows the event), "event", "archive", "album" (public – download only, no select)
+function photoCard(p, mode, thumbUrl) {
+  const act = (cls, icon, label, attrs = "") => `<button type="button" class="act ${cls}" data-id="${p.id}" ${attrs}>${icon}<span>${label}</span></button>`;
+  const dl = (href) => `<a class="act" href="${href}" download="cetakcetak-${p.id}.jpg">${ICON.download}<span>Download</span></a>`;
+  const img = `<button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>`;
+  if (mode === "album") return `<figure data-id="${p.id}">${img}<div class="acts one">${dl(`/photos/${p.id}.jpg`)}</div></figure>`;
+
+  const tick = `<button type="button" class="tick" data-id="${p.id}" aria-label="Select photo">${ICON.tick}</button>`;
+  const title = escapeHtml(p.themeName || "AI portrait");
+  if (mode === "archive") {
+    const why = p.reason === "guest" ? `<span class="chip guest">Guest asked to delete</span>` : `<span class="chip">Deleted by staff</span>`;
+    return `<figure data-id="${p.id}">${tick}${img}<div class="info"><b>${title}</b>
+<div class="sub">Taken ${escapeHtml(`${timeLabel(p.date)}, ${dayLabel(p.date)}`)}${p.eventName ? `<br>${escapeHtml(p.eventName)}` : ""}</div>
+<div class="sub">Archived ${escapeHtml(`${dayLabel(p.archivedAt)}, ${timeLabel(p.archivedAt)}`)}</div>${why}</div>
+<div class="acts">${dl(`/admin/archive/photo/${p.id}.jpg`)}${act("green restore", ICON.restore, "Restore")}${act("red forever", ICON.trash, "Delete forever")}</div></figure>`;
+  }
+  const sub = [timeLabel(p.date), p.people ? peopleLabel(p.people) : ""].filter(Boolean).join(" · ");
+  const chip = mode === "photos" ? (p.eventName ? `<span class="chip ev">${escapeHtml(p.eventName)}</span>` : `<span class="chip">No event</span>`) : "";
+  return `<figure data-id="${p.id}">${tick}${img}<div class="info"><b>${title}</b><div class="sub">${escapeHtml(sub)}</div>${chip}</div>
+<div class="acts">${dl(`/photos/${p.id}.jpg`)}${act("qrp", ICON.qr, "QR")}${act("red delp", ICON.trash, "Delete")}</div></figure>`;
+}
+
+// Bar at the bottom while photos are selected. buttons = [{ id, label, danger }]; the page's own script handles them.
+// Pages call selectedIds() to get the ticked photos, and clearSelection() afterwards.
+function selectBar(buttons) {
+  return `<div id="selbar" role="region" aria-label="Selected photos"><div class="selin">
+<b id="selN">0 selected</b><button type="button" class="btn ghost sm" id="selAll">Select all</button><button type="button" class="btn ghost sm" id="selNone">Clear</button>
+<span style="flex:1"></span>${buttons.map((b) => `<button type="button" class="btn${b.danger ? " danger solid" : ""}" id="${b.id}">${b.label}</button>`).join("")}</div></div>
+<script>
+(function(){
+const sel = new Set(), bar = document.getElementById('selbar');
+const fig = (id) => document.querySelector('figure[data-id="' + id + '"]');
+function draw(){
+  for (const id of [...sel]) if (!fig(id)) sel.delete(id); // photo was deleted
+  document.querySelectorAll('figure[data-id]').forEach(f => f.classList.toggle('sel', sel.has(f.dataset.id)));
+  document.getElementById('selN').textContent = sel.size + ' selected';
+  bar.classList.toggle('on', sel.size > 0); document.body.classList.toggle('selecting', sel.size > 0);
+}
+function toggle(id){ sel.has(id) ? sel.delete(id) : sel.add(id); draw(); }
+window.selectedIds = () => { draw(); return [...sel]; };
+window.clearSelection = () => { sel.clear(); draw(); };
+window.selectIn = (el) => { el.querySelectorAll('figure[data-id]').forEach(f => sel.add(f.dataset.id)); draw(); };
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('.tick');
+  if (t){ e.preventDefault(); toggle(t.dataset.id); return; }
+  // While something is selected, tapping a photo selects it instead of opening it
+  const o = e.target.closest('.open');
+  if (o && sel.size){ e.preventDefault(); e.stopPropagation(); toggle(o.dataset.id); }
+}, true);
+document.getElementById('selAll').onclick = () => selectIn(document);
+document.getElementById('selNone').onclick = clearSelection;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sel.size && !document.querySelector('#lb.on,#ask.on,#qrbox.on')) clearSelection(); });
+})();
+// Run a bulk action on the selected photos: confirm, send, then reload.
+async function bulk(o){
+  const ids = selectedIds(); if (!ids.length) return;
+  const n = ids.length + ' photo' + (ids.length === 1 ? '' : 's');
+  if (!(await ask({ title: o.title.replace('{n}', n), text: o.text, ok: o.ok.replace('{n}', n), danger: o.danger }))) return;
+  try{ const d = await send(o.url, { ids, ...(o.data || {}) });
+    if (d.failed) await tell('Done, with ' + d.failed + ' skipped', d.message + ' Some photos were already gone – the page will refresh.');
+    location.reload();
+  }catch(e){ tell('Something went wrong', e.message); }
+}
+</script>`;
+}
+const SELBAR_CSS = `#selbar{position:fixed;left:0;right:0;bottom:0;z-index:9;padding:0 16px 14px;transform:translateY(120%);transition:transform .2s ease-out;pointer-events:none}
+#selbar.on{transform:none}
+#selbar .selin{pointer-events:auto;max-width:1200px;margin:0 auto;background:#fff;border-radius:18px;box-shadow:0 10px 40px rgba(0,0,0,.22);padding:12px 14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+#selbar b{font-size:15px;margin-right:4px}`;
 
 // The full-screen viewer: tap a photo, then swipe / arrows to go through them.
 function viewerBlock(items, canDelete = false) {
   return `<div id="lb" role="dialog" aria-modal="true"><button class="close" aria-label="Close">✕</button>
 <button class="nav prev" aria-label="Previous">‹</button><img alt=""><button class="nav next" aria-label="Next">›</button>
-<div class="cap"></div><div class="row"><a class="btn dl2" download>Download</a>${canDelete ? `<button class="btn qr2">QR</button><button class="btn del2" style="background:transparent;color:#ffb4ad;border:1.5px solid #ffb4ad">Delete</button>` : ""}</div></div>
+<div class="cap"></div><div class="row"><a class="btn dl2" download>${ICON.download} Download</a>${canDelete ? `<button class="btn qr2">${ICON.qr} QR</button><button class="btn del2" style="background:transparent;color:#ffb4ad;border:1.5px solid #ffb4ad">${ICON.trash} Delete</button>` : ""}</div></div>
 <script>
 (function(){
 const photos = ${jsonForScript(items)};
@@ -222,7 +274,7 @@ function show(i){ if (!photos.length) return; cur = (i + photos.length) % photos
   lb.classList.add('on'); }
 function hide(){ lb.classList.remove('on'); img.removeAttribute('src'); }
 document.querySelectorAll('.open').forEach(b => b.onclick = () => show(photos.findIndex(p => p.id === b.dataset.id)));
-// Delete (dashboard only): photo moves to the server's "deleted" folder and disappears from every page.
+// Delete (dashboard only): photo moves to the Archive and disappears from every page.
 async function del(id){
   if (!(await ask({ title: 'Delete this photo?', text: "It moves to the Archive: hidden from the dashboard, album and guest QR link. You can restore it from the Archive.", ok: 'Delete photo', danger: true }))) return false;
   try{ await send('/admin/api/photos/' + id + '/delete', {}); }catch(e){ tell('Could not delete', e.message); return false; }
@@ -250,6 +302,43 @@ lb.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.cha
 </script>`;
 }
 
+// ---------- Archive tab ----------
+function archivePage(req) {
+  const eventId = String(req.query.event || "");
+  const ev = eventId ? loadEvents().find((e) => e.id === eventId) : null;
+  const list = listArchived().filter((p) => !ev || p.eventId === ev.id);
+  const when = (d) => `${dayLabel(d)}, ${timeLabel(d)}`;
+  return page(
+    "Archive",
+    "archive",
+    `${pageHead(
+      ev ? `Archive · ${ev.name}` : "Archive",
+      `${list.length} photo${list.length === 1 ? "" : "s"}${ev ? ` from this event · <a href="/admin/archive">see the whole Archive</a>` : ""}`,
+      "",
+      ev ? { href: `/admin/events/${ev.id}`, label: `Back to ${ev.name}` } : ""
+    )}
+<div class="note">Photos deleted by staff, or removed because the guest pressed <b>Request deletion</b> on their QR page. They are hidden everywhere (dashboard, album, guest link) but kept here in case of a mistake.<br>
+<b>Restore</b> puts a photo back in its event and album. <b>Delete forever</b> removes it completely. Tick the circle on a photo to choose several at once.</div>
+${list.length ? `<div class="grid">${list.map((p) => photoCard(p, "archive", `/admin/archive/thumb/${p.id}`)).join("")}</div>` : `<p class="empty muted">The Archive is empty.</p>`}
+${viewerBlock(list.map((p) => ({ src: `/admin/archive/photo/${p.id}.jpg`, id: p.id, caption: `${p.reason === "guest" ? "Guest asked to delete" : "Deleted by staff"} · archived ${when(p.archivedAt)}` })))}
+${selectBar([{ id: "bRestore", label: "Restore selected" }, { id: "bForever", label: "Delete forever", danger: true }])}
+<script>
+document.querySelectorAll('.restore').forEach(b => b.onclick = async () => {
+  if (!(await ask({ title: 'Restore this photo?', text: 'It goes back into its event, the shared album and the guest QR link.', ok: 'Restore' }))) return;
+  try{ await send('/admin/api/archive/' + b.dataset.id + '/restore', {}); document.querySelector('figure[data-id="' + b.dataset.id + '"]').remove(); }catch(e){ tell('Could not restore', e.message); }
+});
+document.querySelectorAll('.forever').forEach(b => b.onclick = async () => {
+  if (!(await ask({ title: 'Delete forever?', text: 'This photo will be removed completely and can never be recovered.', ok: 'Delete forever', danger: true }))) return;
+  try{ await send('/admin/api/archive/' + b.dataset.id + '/forever', {}); document.querySelector('figure[data-id="' + b.dataset.id + '"]').remove(); }catch(e){ tell('Could not delete', e.message); }
+});
+document.getElementById('bRestore').onclick = () => bulk({ url: '/admin/api/archive/bulk', data: { action: 'restore' },
+  title: 'Restore {n}?', text: 'They go back into their events, the shared albums and the guest QR links.', ok: 'Restore {n}' });
+document.getElementById('bForever').onclick = () => bulk({ url: '/admin/api/archive/bulk', data: { action: 'forever' }, danger: true,
+  title: 'Delete {n} forever?', text: 'They will be removed completely and can never be recovered.', ok: 'Delete {n} forever' });
+</script>`
+  );
+}
+
 // Zip of photos, streamed (never all in memory at once).
 function sendZip(res, photos, fileName) {
   res.attachment(fileName);
@@ -267,32 +356,63 @@ function sendZip(res, photos, fileName) {
 }
 const zipName = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "photos";
 
+// Buttons for selected photos on All photos + event pages: download as zip, or move to the Archive
+const PHOTO_BULK_JS = `document.getElementById('bZip').onclick = () => { const ids = selectedIds(); if (ids.length) location.href = '/admin/zip?ids=' + ids.join(','); };
+document.getElementById('bDel').onclick = () => bulk({ url: '/admin/api/photos/bulk-delete', danger: true,
+  title: 'Delete {n}?', text: 'They move to the Archive: hidden from the dashboard, album and guest QR links. You can restore them from the Archive.', ok: 'Delete {n}' });`;
+const photoBulkBar = () => selectBar([{ id: "bZip", label: "Download (zip)" }, { id: "bDel", label: "Delete", danger: true }]) + `<script>${PHOTO_BULK_JS}</script>`;
+
 // ---------- Shared page layout ----------
+const archiveCount = () => {
+  try {
+    return fs.readdirSync(DELETED_DIR).filter((f) => f.endsWith(".jpg")).length;
+  } catch {
+    return 0;
+  }
+};
 function page(title, active, body) {
-  const tab = (href, label, key) => `<a href="${href}" class="${active === key ? "on" : ""}">${label}</a>`;
+  const tab = (href, label, key, extra = "") => `<a href="${href}" class="${active === key ? "on" : ""}">${label}${extra}</a>`;
+  const nArch = archiveCount();
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)} · Cetak Cetak Photobooth Dashboard</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#E7E6E7;--card:#fff;--ink:#1d1b1c;--muted:#6d6a6c;--line:#d3d1d3;--gold:#b08d57;--ok:#2f7a4a;--bad:#a1342d}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:"Montserrat",system-ui,sans-serif;padding:0 16px 60px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Montserrat",system-ui,sans-serif;padding:0 16px 110px}
 .wrap{max-width:1200px;margin:0 auto}
-.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:18px 0 14px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:18px 0 14px;border-bottom:1px solid var(--line);margin-bottom:22px}
 .brand{display:flex;align-items:center;gap:14px;margin-right:auto;text-decoration:none;color:var(--ink)}
 .brand img{height:52px;width:auto;display:block}
-.brand span{font-family:"Montserrat",sans-serif;font-size:18px;font-weight:600;padding-left:14px;border-left:1.5px solid var(--line)}
-nav{display:flex;gap:6px;flex-wrap:wrap}
-nav a{padding:8px 16px;border-radius:999px;text-decoration:none;color:var(--ink);font-weight:500;font-size:15px}
+.brand span{font-size:17px;font-weight:600;padding-left:14px;border-left:1.5px solid var(--line)}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{display:inline-flex;align-items:center;gap:6px;padding:8px 15px;border-radius:999px;text-decoration:none;color:var(--ink);font-weight:500;font-size:15px}
+nav a:hover{background:rgba(29,27,28,.06)}
 nav a.on{background:var(--ink);color:#fff}
-h1{font-family:"Montserrat",sans-serif;font-size:32px;margin:0 0 4px}
-h2{font-family:"Montserrat",sans-serif;font-size:23px;margin:0}
+nav .n{font-size:11px;font-weight:700;background:rgba(29,27,28,.1);border-radius:999px;padding:2px 7px}
+nav a.on .n{background:rgba(255,255,255,.22)}
+h1{font-size:30px;font-weight:700;margin:0;line-height:1.15}
+h2{font-size:21px;font-weight:700;margin:0}
 .muted{color:var(--muted);font-size:14px}
-.btn{display:inline-block;border:0;padding:10px 20px;background:var(--ink);color:#fff;border-radius:999px;text-decoration:none;font:700 14px "Montserrat",sans-serif;cursor:pointer}
-.btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
-.btn.danger{background:transparent;color:var(--bad);border:1.5px solid var(--bad)}
+.muted a{color:inherit}
+.back{display:inline-block;color:var(--muted);font-size:14px;text-decoration:none;margin-bottom:6px}
+.back:hover{color:var(--ink)}
+.phead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 20px;margin-bottom:16px}
+.ptitle p{margin:6px 0 0}
+.pact{display:flex;gap:10px;flex-wrap:wrap}
+.note{background:#fff;border-radius:12px;padding:12px 16px;font-size:14px;line-height:1.55;color:#4a4749;margin:0 0 18px;max-width:860px}
+.empty{margin:40px 0;text-align:center}
+.sechead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:28px 0 12px;padding-top:16px;border-top:1px solid var(--line)}
+.sechead .right{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.step{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;font-size:13px;font-weight:700;flex:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1.5px solid var(--ink);padding:9px 19px;background:var(--ink);color:#fff;border-radius:999px;text-decoration:none;font:700 14px "Montserrat",sans-serif;cursor:pointer;white-space:nowrap}
+.btn.ghost{background:transparent;color:var(--ink)}
+.btn.danger{background:transparent;color:var(--bad);border-color:var(--bad)}
+.btn.danger.solid{background:var(--bad);color:#fff}
+.btn.sm{padding:6px 13px;font-size:13px}
 .btn:disabled{opacity:.5;cursor:default}
 .panel{background:var(--card);border-radius:16px;padding:20px;box-shadow:0 4px 14px rgba(0,0,0,.06)}
+.panel h2{display:flex;align-items:center;gap:10px}
 label{display:block;font-weight:700;font-size:14px;margin:14px 0 6px}
 label small{font-weight:400;color:var(--muted)}
 input[type=text],textarea,select{width:100%;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px;font:15px "Montserrat",sans-serif;color:var(--ink);background:#fff}
@@ -305,21 +425,26 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
 .tag{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:#efeeef;color:var(--muted)}
 .tag.on{background:#e3efe7;color:var(--ok)}
 ${GRID_CSS}
+${SELBAR_CSS}
 #ask,#qrbox{position:fixed;inset:0;z-index:20;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)}
 #ask.on,#qrbox.on{display:flex;animation:askfade .15s ease-out}
 #ask .box,#qrbox .box{background:#fff;border-radius:20px;max-width:420px;width:100%;padding:24px 24px 20px;box-shadow:0 20px 60px rgba(0,0,0,.25);animation:askpop .18s ease-out}
-#ask h3,#qrbox h3{font-family:"Montserrat",sans-serif;font-size:24px;font-weight:600;margin:0 0 8px}
+#ask h3,#qrbox h3{font-size:22px;font-weight:700;margin:0 0 8px}
 #ask p{margin:0;color:#4a4749;font-size:15px;line-height:1.5}
 #ask .btns{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
-#ask .btn.danger.solid{background:var(--bad);color:#fff;border-color:var(--bad)}
 #qrbox .box{text-align:center}
 #qrbox img{width:240px;height:240px;display:block;margin:6px auto 10px;border-radius:10px;background:#f2f1f2}
 #qrbox .link{display:flex;gap:8px;margin:6px 0 4px} #qrbox .link input{flex:1;font-size:13px}
-#qrbox .btns{justify-content:center;flex-wrap:wrap}
+#qrbox .btns{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:16px}
 @keyframes askfade{from{opacity:0}} @keyframes askpop{from{transform:translateY(8px) scale(.97);opacity:0}}
 </style></head><body><div class="wrap">
 <div class="top"><a class="brand" href="/admin/events"><img src="/logo-day.png" alt="Cetak Cetak Photobooth"><span>Dashboard</span></a>
-<nav>${tab("/admin/events", "Events", "events")}${tab("/admin", "Photos", "photos")}${tab("/admin/looks", "Looks", "looks")}${tab("/admin/cover", "Default cover", "cover")}${tab("/admin/archive", "Archive", "archive")}</nav></div>
+<nav>${tab("/admin/events", "Events", "events")}${tab("/admin/photos", "All photos", "photos")}${tab("/admin/looks", "AI looks", "looks")}${tab("/admin/cover", "Start screen", "cover")}${tab(
+    "/admin/archive",
+    "Archive",
+    "archive",
+    nArch ? ` <span class="n">${nArch}</span>` : ""
+  )}</nav></div>
 ${body}
 </div>
 <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="askT"><div class="box"><h3 id="askT"></h3><p id="askP"></p>
@@ -387,51 +512,49 @@ tick(); setInterval(tick, 30000);
 </body></html>`;
 }
 
-// ---------- Photos tab ----------
+// ---------- All photos tab ----------
 function photosPage(req) {
   const all = listPhotos();
-  const q = "";
   const pages = Math.max(1, Math.ceil(all.length / PHOTOS_PER_PAGE));
   const pageNo = Math.min(pages, Math.max(1, parseInt(req.query.page, 10) || 1));
   const photos = all.slice((pageNo - 1) * PHOTOS_PER_PAGE, pageNo * PHOTOS_PER_PAGE);
   const perDay = new Map();
   for (const p of all) perDay.set(p.day, (perDay.get(p.day) || 0) + 1);
-  const caption = (p) => [p.eventName, photoCaption(p)].filter(Boolean).join(" · ");
 
   const days = new Map();
-  photos.forEach((p, i) => (days.get(p.day) || days.set(p.day, []).get(p.day)).push({ ...p, i }));
+  photos.forEach((p) => (days.get(p.day) || days.set(p.day, []).get(p.day)).push(p));
   const sections = [...days.entries()]
     .map(([day, list]) => {
       const n = perDay.get(day);
-      return `<section><div class="dayhead"><h2>${escapeHtml(dayLabel(list[0].date))}</h2><span class="muted">${n} photo${n === 1 ? "" : "s"}</span>
-<a class="btn" href="/admin/zip?day=${day}">Download day (zip)</a></div><div class="grid">${list.map((p) => photoCard(p, `/admin/thumb/${p.id}`, caption(p), true)).join("")}</div></section>`;
+      return `<section><div class="sechead"><h2>${escapeHtml(dayLabel(list[0].date))}</h2><span class="muted">${n} photo${n === 1 ? "" : "s"}</span>
+<div class="right"><button type="button" class="btn ghost sm" onclick="selectIn(this.closest('section'))">Select this day</button><a class="btn sm" href="/admin/zip?day=${day}">${ICON.download} Download day</a></div></div>
+<div class="grid">${list.map((p) => photoCard(p, "photos", `/admin/thumb/${p.id}`)).join("")}</div></section>`;
     })
     .join("");
 
   const pager =
     pages > 1
-      ? `<div class="pager">${pageNo > 1 ? `<a class="btn ghost" href="/admin?${q}page=${pageNo - 1}">‹ Newer</a>` : ""}
-<span class="muted">Page ${pageNo} of ${pages}</span>${pageNo < pages ? `<a class="btn ghost" href="/admin?${q}page=${pageNo + 1}">Older ›</a>` : ""}</div>`
+      ? `<div class="pager">${pageNo > 1 ? `<a class="btn ghost" href="/admin/photos?page=${pageNo - 1}">‹ Newer</a>` : ""}
+<span class="muted">Page ${pageNo} of ${pages}</span>${pageNo < pages ? `<a class="btn ghost" href="/admin/photos?page=${pageNo + 1}">Older ›</a>` : ""}</div>`
       : "";
 
   return page(
-    "Photos",
+    "All photos",
     "photos",
-    `<style>
-.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
-.dayhead{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:28px 0 12px;padding-top:16px;border-top:1px solid var(--line)}
-.dayhead .btn{margin-left:auto}
-.pager{display:flex;align-items:center;justify-content:center;gap:16px;margin:30px 0}
-.empty{margin-top:40px;text-align:center}
-</style>
-<div class="head"><div><h1>Photos</h1><span class="muted">${all.length} photos in total · Malaysia time · tap a photo to view it large</span></div>
-${all.length ? `<a class="btn ghost" href="/admin/zip">Download everything (zip)</a>` : ""}</div>
+    `<style>.pager{display:flex;align-items:center;justify-content:center;gap:16px;margin:30px 0}</style>
+${pageHead(
+  "All photos",
+  `${all.length} photo${all.length === 1 ? "" : "s"} from every event, newest first (Malaysia time). Tap a photo to view it large, or tick the circle to choose several.`,
+  all.length ? `<a class="btn ghost" href="/admin/zip">${ICON.download} Download everything</a>` : ""
+)}
 ${archiveNote(listArchived())}
 ${sections || `<p class="empty muted">No photos yet.</p>`}
 ${pager}
-${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: `${dayLabel(p.date)} · ${caption(p)}` })), true)}`
+${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: [dayLabel(p.date), p.eventName, photoCaption(p)].filter(Boolean).join(" · ") })), true)}
+${photoBulkBar()}`
   );
 }
+
 
 // ---------- Cover editor (default cover, and each event's own cover) ----------
 function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) {
@@ -460,7 +583,7 @@ function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) 
 .actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:20px}
 .file{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 </style>
-${back}<h1>${escapeHtml(heading)}</h1><p class="muted">${intro}</p>
+${pageHead(heading, intro, "", back)}
 <div class="cols">
 <div><div id="pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
 <div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><div class="txt"><div class="eb" id="pvTop"></div><div class="ti" id="pvTitle"></div><div class="tg" id="pvTag"></div><div class="bt" id="pvBtn"></div></div></div>
@@ -475,7 +598,7 @@ ${back}<h1>${escapeHtml(heading)}</h1><p class="muted">${intro}</p>
 <label>Text colour</label>
 <div class="radio"><label><input type="radio" name="ts" value="dark"> Dark text (for light photos)</label>
 <label><input type="radio" name="ts" value="light"> White text (for dark photos)</label></div>
-<div class="actions"><button class="btn" id="save" type="button">Save cover</button><button class="btn ghost" id="reset" type="button">Back to default text</button><span class="msg" id="msg"></span></div>
+<div class="actions"><button class="btn" id="save" type="button">Save start screen</button><button class="btn ghost" id="reset" type="button">Back to default text</button><span class="msg" id="msg"></span></div>
 </div></div>
 <script>
 const saved = ${jsonForScript(c)}, defaults = ${jsonForScript(DEFAULT_COVER)};
@@ -501,11 +624,11 @@ $('file').addEventListener('change', async () => {
     cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
     newImage = cv.toDataURL('image/jpeg', 0.88); removeImage = false;
     pv.style.backgroundImage = 'url(' + newImage + ')'; pv.classList.add('has-img'); $('remove').hidden = false;
-    $('msg').className = 'msg'; $('msg').textContent = 'Photo ready – press Save cover.';
+    $('msg').className = 'msg'; $('msg').textContent = 'Photo ready – press Save start screen.';
   }catch(e){ $('msg').className = 'msg bad'; $('msg').textContent = 'Could not read that photo. Try a JPG or PNG.'; }
 });
 $('remove').onclick = () => { newImage = null; removeImage = true; $('file').value = ''; pv.style.backgroundImage = ''; pv.classList.remove('has-img'); $('remove').hidden = true;
-  $('msg').className = 'msg'; $('msg').textContent = 'Photo will be removed – press Save cover.'; };
+  $('msg').className = 'msg'; $('msg').textContent = 'Photo will be removed – press Save start screen.'; };
 $('reset').onclick = () => fill({ ...defaults, textStyle: style() });
 $('save').onclick = async () => {
   $('save').disabled = true;
@@ -540,7 +663,7 @@ function looksPage(baseRules) {
     .join("");
 
   return page(
-    "Looks",
+    "AI looks",
     "looks",
     `<style>
 .look{margin-bottom:18px}
@@ -548,7 +671,6 @@ function looksPage(baseRules) {
 .tag{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:#efeeef;color:var(--muted)}
 .tag.on{background:#e3efe7;color:var(--ok)}
 .spacer{flex:1}
-.btn.sm{padding:6px 12px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 @media (max-width:640px){.two{grid-template-columns:1fr}}
 label.check{display:flex;gap:8px;align-items:center;font-weight:500;padding:10px 0}
@@ -556,10 +678,8 @@ label.check{display:flex;gap:8px;align-items:center;font-weight:500;padding:10px
 details{margin:6px 0 22px}
 summary{cursor:pointer;font-weight:700;font-size:14px}
 pre{white-space:pre-wrap;background:#fff;border-radius:12px;padding:14px;font:13px/1.5 "Montserrat",sans-serif;color:#4a4749}
-.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:8px}
 </style>
-<div class="head"><div><h1>Looks</h1><span class="muted">The choices guests see on the booth. Changes apply from the next guest.</span></div>
-<button class="btn" id="add">+ Add a new look</button></div>
+${pageHead("AI looks", "The styles guests choose from on the booth (outfit, place, lighting). Changes apply from the next guest.", `<button class="btn" id="add">+ Add a new look</button>`)}
 <details><summary>Rules always added to every look (you don't need to repeat these)</summary><pre>${escapeHtml(baseRules.trim())}</pre></details>
 ${cards}
 <script>
@@ -607,25 +727,22 @@ function eventsPage() {
     return `<a class="panel ev" href="/admin/events/${e.id}">
 <div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}${onBooth?.id === e.id ? `<span class="tag on">On the booth now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}</div>
 <div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
-<div class="muted">${n} photo${n === 1 ? "" : "s"}</div></a>`;
+<div class="muted">${n} photo${n === 1 ? "" : "s"} · open ›</div></a>`;
   };
   return page(
     "Events",
     "events",
     `<style>
-.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:8px}
 .ev{display:block;text-decoration:none;color:inherit;margin-bottom:12px}
 .ev:hover{box-shadow:0 6px 20px rgba(0,0,0,.12)}
 .evtop{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:6px}
-h3{font:700 13px "Montserrat",sans-serif;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:26px 0 10px}
-.note{background:#fff;border-radius:12px;padding:12px 16px;font-size:14px;color:#4a4749;margin:14px 0}
+h3.grp{font:700 13px "Montserrat",sans-serif;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:26px 0 10px}
 </style>
-<div class="head"><div><h1>Events</h1><span class="muted">Each event has its own cover, photos and shareable album.</span></div>
-<a class="btn" href="/admin/events/new">+ New event</a></div>
-<div class="note">The booth switches to an event by itself, from <b>3 hours before</b> it starts until <b>3 hours after</b> it ends. In that time it shows the event's cover and puts new photos in the event.
+${pageHead("Events", "Each event has its own start screen, photos and shareable album.", `<a class="btn" href="/admin/events/new">+ New event</a>`)}
+<div class="note">The booth switches to an event by itself, from <b>3 hours before</b> it starts until <b>3 hours after</b> it ends. In that time it shows the event's start screen and puts new photos in the event.
 Right now the booth is showing: <b>${onBooth ? escapeHtml(onBooth.name) : "the default cover (no event)"}</b>.</div>
-<h3>Coming up &amp; live</h3>${coming.map(card).join("") || `<p class="muted">No upcoming events. Press “+ New event”.</p>`}
-${past.length ? `<h3>Past</h3>${past.map(card).join("")}` : ""}`
+<h3 class="grp">Coming up &amp; live</h3>${coming.map(card).join("") || `<p class="muted">No upcoming events. Press “+ New event”.</p>`}
+${past.length ? `<h3 class="grp">Past</h3>${past.map(card).join("")}` : ""}`
   );
 }
 
@@ -650,7 +767,7 @@ function newEventPage() {
   return page(
     "New event",
     "events",
-    `<style>${EVENT_FORM_CSS}</style><a class="muted" href="/admin/events">‹ All events</a><h1>New event</h1>
+    `<style>${EVENT_FORM_CSS}</style>${pageHead("New event", "Fill in the basics. You can add the start screen and album after.", "", { href: "/admin/events", label: "All events" })}
 <div class="panel" style="max-width:720px">${eventForm()}
 <div class="actions"><button class="btn" id="save">Create event</button><span class="msg" id="msg"></span></div></div>
 <script>${EVENT_FORM_JS}
@@ -678,32 +795,29 @@ async function eventPage(e, base) {
     e.name,
     "events",
     `<style>${EVENT_FORM_CSS}
-.evhead{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:6px 0 4px}
-.evhead h1{margin:0}
+.evhead{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:0 0 4px}
 .cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start;margin-top:18px}
 @media (max-width:860px){.cols{grid-template-columns:1fr}}
-.panel h2{margin-bottom:6px}
+.panel h2{margin-bottom:8px}
 .side .panel{margin-bottom:20px}
 .linkbox{display:flex;gap:8px;margin:10px 0}
 .linkbox input{flex:1;font-size:13px}
 .qr{display:block;width:160px;margin:10px 0;border-radius:8px}
 .switch{display:flex;gap:8px;align-items:center;font-weight:700;margin:8px 0}
 .switch input{width:20px;height:20px}
-.photoshead{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:30px 0 12px;padding-top:16px;border-top:1px solid var(--line)}
-.photoshead .btn{margin-left:auto}
-.loose{background:#f4ecdf;border-radius:12px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;font-size:14px}
+.loose{background:#f4ecdf;border-radius:12px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 4px;font-size:14px}
 </style>
-<a class="muted" href="/admin/events">‹ All events</a>
-<div class="evhead"><h1>${escapeHtml(e.name)}</h1>${countdown(e)}</div>
+<a class="back" href="/admin/events">‹ All events</a>
+<div class="evhead"><h1>${escapeHtml(e.name)}</h1>${countdown(e)}${onBooth ? `<span class="tag on">On the booth now</span>` : ""}</div>
 <div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
 <div class="cols">
-<div class="panel"><h2>Event details</h2>${eventForm(e)}
+<div class="panel"><h2><span class="step">1</span>Event details</h2>${eventForm(e)}
 <div class="actions"><button class="btn" id="save">Save details</button><span class="msg" id="msg"></span><span style="flex:1"></span><button class="btn danger" id="del">Delete event</button></div></div>
 <div class="side">
-<div class="panel"><h2>Booth</h2><p style="margin:4px 0 12px;font-size:14px">${boothNote}</p>
+<div class="panel"><h2><span class="step">2</span>Booth &amp; start screen</h2><p style="margin:4px 0 12px;font-size:14px">${boothNote}</p>
 <div class="actions" style="margin-top:0">${pinned ? `<button class="btn ghost" id="unpin">Stop using it now</button>` : onBooth ? "" : `<button class="btn ghost" id="pin">Use on booth now</button>`}
-<a class="btn" href="/admin/events/${e.id}/cover">Edit event cover</a><span class="msg" id="bmsg"></span></div></div>
-<div class="panel"><h2>Shareable album</h2>
+<a class="btn" href="/admin/events/${e.id}/cover">Edit start screen</a><span class="msg" id="bmsg"></span></div></div>
+<div class="panel"><h2><span class="step">3</span>Shareable album</h2>
 <p class="muted" style="margin:4px 0">A web page with all this event's photos, for the client or guests. Anyone with the link can see and download them.</p>
 <label class="switch"><input type="checkbox" id="albumOn" ${e.albumOn ? "checked" : ""}> Share album by link</label>
 ${e.albumOn ? `<div class="linkbox"><input type="text" id="albumUrl" readonly value="${escapeHtml(albumUrl)}"><button class="btn ghost" id="copy">Copy</button></div>
@@ -712,11 +826,13 @@ ${e.albumOn ? `<div class="linkbox"><input type="text" id="albumUrl" readonly va
 <p style="margin:14px 0 0"><button class="btn danger" id="newlink">Make a new link</button></p><p class="muted" style="margin:6px 0 0">The old link stops working.</p>` : ""}
 <span class="msg" id="amsg"></span></div>
 </div></div>
-<div class="photoshead"><h2>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"}</span>${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
-${photos.length ? `<a class="btn" href="/admin/events/${e.id}/zip">Download all (zip)</a>` : ""}</div>
+<div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">4</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
+${photos.length ? `<div class="right"><a class="btn" href="/admin/events/${e.id}/zip">${ICON.download} Download all</a></div>` : ""}</div>
+${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
 ${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
-${photos.length ? `<div class="grid">${photos.map((p) => photoCard(p, `/admin/thumb/${p.id}`, photoCaption(p), true)).join("")}</div>` : `<p class="muted">No photos yet. Photos taken on the booth during the event appear here.</p>`}
+${photos.length ? `<div class="grid" style="margin-top:12px">${photos.map((p) => photoCard(p, "event", `/admin/thumb/${p.id}`)).join("")}</div>` : `<p class="muted">No photos yet. Photos taken on the booth during the event appear here.</p>`}
 ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: photoCaption(p) })), true)}
+${photoBulkBar()}
 <script>${EVENT_FORM_JS}
 const api = '/admin/api/events/${e.id}';
 $('save').onclick = async () => { $('save').disabled = true; try{ await send(api, formData(), $('msg')); setTimeout(() => location.reload(), 600); }catch(e){} finally{ $('save').disabled = false; } };
@@ -756,7 +872,7 @@ ${GRID_CSS}
 <div class="sub">${escapeHtml(dayLabel(new Date(eventTimes(e).start)))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
 ${photos.length ? `<a class="btn" href="/album/${e.albumToken}/zip">Download all photos</a><div class="count">${photos.length} photo${photos.length === 1 ? "" : "s"} · tap a photo to view it large</div>` : `<p class="count">Photos will appear here during the event.</p>`}
 </header>
-<div class="grid">${photos.map((p) => photoCard(p, `/album/${e.albumToken}/thumb/${p.id}`, "")).join("")}</div>
+<div class="grid">${photos.map((p) => photoCard(p, "album", `/album/${e.albumToken}/thumb/${p.id}`)).join("")}</div>
 <footer>Cetak Cetak Photobooth · cetakcetakphotobooth.com</footer></div>
 ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: "" })))}
 </body></html>`;
@@ -850,12 +966,14 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     next();
   });
 
-  app.get("/admin", (req, res) => res.send(photosPage(req)));
+  // Dashboard opens on Events. (Old bookmarks to /admin?page=2 go to All photos.)
+  app.get("/admin", (req, res) => res.redirect(req.query.page ? `/admin/photos?page=${parseInt(req.query.page, 10) || 1}` : "/admin/events"));
+  app.get("/admin/photos", (req, res) => res.send(photosPage(req)));
   app.get("/admin/cover", (req, res) =>
     res.send(
       coverPage(loadSettings().cover, {
-        heading: "Default cover",
-        intro: "The start screen when no event is on. Each event can have its own cover (Events → pick an event → Edit event cover). Changes show from the next guest.",
+        heading: "Start screen",
+        intro: "What the booth shows when <b>no event is on</b>. Each event can have its own start screen (Events → open the event → Edit start screen). Changes show from the next guest.",
         saveUrl: "/admin/api/cover",
       })
     )
@@ -880,11 +998,11 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     if (!e) return res.status(404).send("Event not found.");
     res.send(
       coverPage({ ...DEFAULT_COVER, ...e.cover }, {
-        heading: `Cover – ${e.name}`,
-        intro: "The start screen guests see during this event. Changes show from the next guest.",
+        heading: `Start screen · ${e.name}`,
+        intro: "What guests see on the booth during this event. Changes show from the next guest.",
         saveUrl: `/admin/api/events/${e.id}/cover`,
         active: "events",
-        back: `<a class="muted" href="/admin/events/${e.id}">‹ Back to ${escapeHtml(e.name)}</a>`,
+        back: { href: `/admin/events/${e.id}`, label: `Back to ${e.name}` },
       })
     );
   });
@@ -1021,6 +1139,26 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     res.json({ ok: true });
   });
 
+  // Many photos at once (ticked on the dashboard). ids = list of photo ids.
+  const idsFrom = (body) =>
+    [...new Set((Array.isArray(body?.ids) ? body.ids : []).map((v) => String(v).replace(/[^a-f0-9]/g, "")).filter(Boolean))].slice(0, 2000);
+  app.post("/admin/api/photos/bulk-delete", sameSiteJson, (req, res) => {
+    const ids = idsFrom(req.body);
+    if (!ids.length) return res.status(400).json({ error: "No photos chosen." });
+    const done = ids.filter((id) => archivePhoto(id, "staff")).length;
+    res.json({ ok: true, done, failed: ids.length - done, message: `${done} moved to the Archive.` });
+  });
+  app.post("/admin/api/archive/bulk", sameSiteJson, (req, res) => {
+    const ids = idsFrom(req.body);
+    const action = req.body?.action;
+    if (!ids.length) return res.status(400).json({ error: "No photos chosen." });
+    if (action !== "restore" && action !== "forever") return res.status(400).json({ error: "Unknown action." });
+    const done = ids.filter((id) =>
+      action === "restore" ? !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`)) && restorePhoto(id) : deleteForever(id)
+    ).length;
+    res.json({ ok: true, done, failed: ids.length - done, message: `${done} ${action === "restore" ? "restored" : "deleted forever"}.` });
+  });
+
   // Archive pages + actions (staff only, under /admin)
   app.get("/admin/archive", (req, res) => res.send(archivePage(req)));
   app.get("/admin/archive/photo/:file", (req, res) => {
@@ -1095,12 +1233,13 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     }
   }
 
-  // Zip of one day's photos (?day=2026-12-08), or every photo if no day is given
+  // Zip of one day's photos (?day=2026-12-08), chosen photos (?ids=a,b,c), or every photo
   app.get("/admin/zip", (req, res) => {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || "")) ? String(req.query.day) : null;
-    const photos = listPhotos().filter((p) => !day || p.day === day);
-    if (!photos.length) return res.status(404).send("No photos for that day.");
-    sendZip(res, photos, `cetakcetak-${day || "all"}.zip`);
+    const ids = req.query.ids ? new Set(String(req.query.ids).split(",").map((v) => v.replace(/[^a-f0-9]/g, "")).filter(Boolean)) : null;
+    const photos = listPhotos().filter((p) => (!day || p.day === day) && (!ids || ids.has(p.id)));
+    if (!photos.length) return res.status(404).send("No photos found (they may have been deleted).");
+    sendZip(res, photos, ids ? `cetakcetak-${photos.length}-photos.zip` : `cetakcetak-${day || "all"}.zip`);
   });
 
   // Save the event cover
