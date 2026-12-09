@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, eventOverlayPath, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 45,
+    version: 46,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -188,13 +188,14 @@ app.post("/api/generate", async (req, res) => {
       }
     }
 
-    const finalBuffer = await applyFrame(resultBuffer);
+    const overlayPath = eventOverlayPath(eventId); // this event's 4x6 overlay, if staff uploaded one
+    const finalBuffer = await applyFrame(resultBuffer, overlayPath);
     const id = crypto.randomBytes(6).toString("hex");
     fs.writeFileSync(path.join(PHOTO_DIR, `${id}.jpg`), finalBuffer);
     const seconds = Math.round((Date.now() - started) / 1000);
     fs.writeFileSync(
       path.join(META_DIR, `${id}.json`),
-      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
+      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, overlay: overlayPath ? path.basename(overlayPath) : null, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
     );
 
     const base = PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
@@ -553,13 +554,15 @@ async function limitImageWork(fn) {
   }
 }
 
-async function applyFrame(buffer) {
-  return limitImageWork(() => applyFrameNow(buffer));
+// Photo → 1200x1800 (4x6 inch at 300 dpi) JPG, with the event's overlay on top (else the old global frame.png, if any).
+async function applyFrame(buffer, overlayPath = null) {
+  return limitImageWork(() => applyFrameNow(buffer, overlayPath));
 }
-async function applyFrameNow(buffer) {
+async function applyFrameNow(buffer, overlayPath) {
   let img = sharp(buffer).rotate().resize({ width: 1200, height: 1800, fit: "cover" });
-  if (fs.existsSync(FRAME_PATH)) {
-    const frame = await sharp(FRAME_PATH).resize(1200, 1800, { fit: "fill" }).png().toBuffer();
+  const framePath = overlayPath || (fs.existsSync(FRAME_PATH) ? FRAME_PATH : null);
+  if (framePath) {
+    const frame = await sharp(framePath).resize(1200, 1800, { fit: "fill" }).png().toBuffer();
     img = sharp(await img.png().toBuffer()).composite([{ input: frame }]);
   }
   return img.jpeg({ quality: 92 }).toBuffer();

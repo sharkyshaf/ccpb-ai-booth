@@ -17,11 +17,13 @@ export const DELETED_DIR = path.join(DATA_DIR, "deleted"); // photos staff delet
 export const REF_DIR = path.join(DATA_DIR, "refs"); // reference pictures for AI looks (dashboard only, sent to the AI)
 export const REF_NAME = /^ref-\d+-[0-9a-f]{6}\.jpg$/;
 export const MAX_REFS = 5;
+export const OVERLAY_DIR = path.join(DATA_DIR, "overlays"); // per-event 4x6 overlay frames (PNG 1200x1800)
+export const OVERLAY_NAME = /^overlay-\d+-[0-9a-f]{6}\.png$/;
 const THEMES_FILE = path.join(DATA_DIR, "themes.json");
 const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const STARTER_THEMES = path.join(__dirname, "themes.json"); // the looks the booth started with
 
-for (const d of [PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR]) fs.mkdirSync(d, { recursive: true });
+for (const d of [PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, OVERLAY_DIR]) fs.mkdirSync(d, { recursive: true });
 
 // Write to a temp file first, then swap it in, so a crash mid-save never leaves a broken file.
 function writeJsonSafely(file, data) {
@@ -167,4 +169,13 @@ export function boothSettings(code = "") {
 export function boothCover(code = "") {
   const ev = boothEvent(Date.now(), code);
   return ev ? { ...DEFAULT_COVER, ...(ev.cover || {}) } : loadSettings().cover;
+}
+
+// ---------- Event overlay (4x6 frame printed on every photo of the event) ----------
+// Returns the overlay file to use for new photos of this event, or null (none, switched off, or file missing).
+export function eventOverlayPath(eventId) {
+  const o = eventId && loadEvents().find((e) => e.id === eventId)?.overlay;
+  if (!o || o.on === false || !OVERLAY_NAME.test(o.file || "")) return null;
+  const full = path.join(OVERLAY_DIR, o.file);
+  return fs.existsSync(full) ? full : null;
 }

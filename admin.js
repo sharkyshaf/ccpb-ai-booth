@@ -9,7 +9,7 @@ import sharp from "sharp";
 import archiver from "archiver";
 import QRCode from "qrcode";
 import {
-  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, MAX_REFS,
+  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, MAX_REFS, OVERLAY_DIR, OVERLAY_NAME,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
   loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
   newEventCode, cleanCode, CODE_RE, RESERVED_CODES, DEFAULT_BOOTH, cleanBooth,
@@ -935,6 +935,84 @@ $('save').onclick = async () => { $('save').disabled = true;
   );
 }
 
+// ---------- Event overlay (section 6 of the event page) ----------
+const OVERLAY_CSS = `
+.ovgrid{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:28px;align-items:start}
+@media (max-width:760px){.ovgrid{grid-template-columns:1fr}.ovprev{max-width:250px;margin:0 auto}}
+.ovdrop{display:block;border:2px dashed #cfcdcf;border-radius:14px;padding:22px;text-align:center;background:#fbfafb;cursor:pointer;transition:border-color .15s,background .15s}
+.ovdrop:hover,.ovdrop.over{border-color:var(--ink);background:#f4f3f4}
+.ovdrop b{display:block;font-size:15px;margin:8px 0 4px}.ovdrop small{color:var(--muted);font-size:12.5px}
+.ovdrop.busy{opacity:.6;pointer-events:none}
+.ovfile{display:flex;align-items:center;gap:12px;border:1px solid #eee;border-radius:12px;padding:10px 12px;margin-top:14px}
+.ovfile img{width:40px;height:60px;object-fit:cover;border-radius:4px;background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/10px 10px}
+.ovfile div{flex:1;font-size:13px;color:var(--muted);min-width:0}.ovfile div b{display:block;font-size:14px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovchecks{font-size:13px;margin:14px 0 4px;display:grid;gap:6px}.ovchecks div{display:flex;gap:7px;align-items:center}
+.ovchecks .ok{color:var(--ok)}.ovchecks .warn{color:#a07800}
+.ovrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.ovtoggle{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0 0;margin-top:16px;border-top:1px solid #eee}
+.ovtoggle b{display:block;font-size:14px}.ovtoggle small{color:var(--muted);font-size:12.5px}
+.ovprint{aspect-ratio:2/3;border-radius:6px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.16);position:relative;background:linear-gradient(160deg,#d9cfc4,#b9a48f)}
+.ovprint img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ovprint .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:13px;letter-spacing:.1em}
+.ovruler{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:8px;font-weight:600}
+.ovcap{text-align:center;font-size:12px;color:var(--muted);margin-top:6px;font-weight:600}`;
+
+function overlayBlock(e, sampleUrl) {
+  const o = e.overlay && OVERLAY_NAME.test(e.overlay.file || "") && fs.existsSync(path.join(OVERLAY_DIR, e.overlay.file)) ? e.overlay : null;
+  const tick = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
+  const up = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 20h14"/></svg>`;
+  const when = o ? `${dayLabel(new Date(o.uploadedAt))}, ${timeLabel(new Date(o.uploadedAt))}` : "";
+  const small = o && o.origW < 1200;
+  return `<div class="ovgrid"><div>
+<label class="ovdrop" id="ovdrop">${up}<b>${o ? "Drop a new overlay here or tap to replace" : "Drop the overlay here or tap to choose"}</b><small>PNG · 4 × 6 inch portrait · 1200 × 1800 px (or bigger, same shape)</small><input type="file" id="ovfile" accept="image/png" hidden></label>
+${o ? `<div class="ovfile"><img src="/admin/overlay/${o.file}" alt=""><div><b>${escapeHtml(o.name || "overlay.png")}</b>Uploaded ${escapeHtml(when)}</div>${o.on === false ? `<span class="tag">Off</span>` : `<span class="tag on">${tick} Ready</span>`}</div>
+<div class="ovchecks"><div class="ok">${tick} 4 × 6 inch portrait (${o.origW} × ${o.origH} px)</div><div class="ok">${tick} PNG with see-through middle</div>
+${small ? `<div class="warn">⚠ Smaller than 1200 × 1800 px – may print a little soft</div>` : ""}<div class="ok">${tick} ${o.kb >= 1024 ? (o.kb / 1024).toFixed(1) + " MB" : o.kb + " KB"}</div></div>` : `<p class="muted" style="margin:14px 0 0">No overlay yet – photos from this event print without a frame.</p>`}
+<div class="ovrow"><a class="btn ghost" href="/admin/overlay-template.png" download="cetak-cetak-4x6-template.png">${ICON.download} Blank 4×6 template</a>${o ? `<button class="btn danger" id="ovdel" type="button">Remove overlay</button>` : ""}<span class="msg" id="ovmsg"></span></div>
+${o ? `<div class="ovtoggle"><div><b>Use the overlay on this event's photos</b><small>Turn off to keep the file but make photos without it.</small></div><label class="toggle"><input type="checkbox" id="ovon" ${o.on === false ? "" : "checked"}><span class="tr"></span></label></div>` : ""}
+</div><div class="ovprev"><div class="ovprint">${sampleUrl ? `<img src="${sampleUrl}" alt="">` : `<span class="ph">GUEST PHOTO</span>`}${o ? `<img src="/admin/overlay/${o.file}" alt="" id="ovimg"${o.on === false ? ` style="opacity:.25"` : ""}>` : ""}</div>
+<div class="ovruler"><span>4 in wide</span><span>6 in tall</span></div><div class="ovcap">Preview on a sample photo</div></div></div>`;
+}
+
+const OVERLAY_JS = (eventId) => `
+(() => {
+  const drop = document.getElementById('ovdrop'), input = document.getElementById('ovfile'), msg = document.getElementById('ovmsg');
+  if (!drop) return;
+  const upload = (f) => {
+    if (!f) return;
+    if (f.type !== 'image/png') { tell('Please use a PNG', 'The overlay needs a see-through middle, so it must be a PNG file (not JPG).'); return; }
+    if (f.size > 25 * 1024 * 1024) { tell('That file is too big', 'Please keep the overlay under 25 MB.'); return; }
+    drop.classList.add('busy'); msg.className = 'msg'; msg.textContent = 'Uploading…';
+    const x = new XMLHttpRequest();
+    x.open('POST', '/admin/api/events/${eventId}/overlay');
+    x.setRequestHeader('Content-Type', 'image/png'); x.setRequestHeader('X-File-Name', encodeURIComponent(f.name));
+    x.onload = () => {
+      let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+      drop.classList.remove('busy');
+      if (x.status !== 200) { msg.className = 'msg bad'; msg.textContent = ''; tell('Could not use that overlay', d.error || 'Something went wrong (' + x.status + ').'); return; }
+      location.hash = 'overlay'; location.reload();
+    };
+    x.onerror = () => { drop.classList.remove('busy'); msg.className = 'msg bad'; msg.textContent = 'Upload failed – check the internet and try again.'; };
+    x.send(f);
+  };
+  input.onchange = () => upload(input.files[0]);
+  ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, (ev) => { ev.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, (ev) => { ev.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', (ev) => upload(ev.dataTransfer.files[0]));
+  const del = document.getElementById('ovdel');
+  if (del) del.onclick = async () => {
+    if (!(await ask({ title: 'Remove the overlay?', text: 'New photos from this event will have no frame. Photos already taken keep theirs.', ok: 'Remove overlay', danger: true }))) return;
+    try { await send('/admin/api/events/${eventId}/overlay/delete', {}, msg); location.hash = 'overlay'; location.reload(); } catch (e) {}
+  };
+  const on = document.getElementById('ovon');
+  if (on) on.onchange = async () => {
+    try { await send('/admin/api/events/${eventId}/overlay/on', { on: on.checked }, msg);
+      const img = document.getElementById('ovimg'); if (img) img.style.opacity = on.checked ? 1 : .25;
+      const tag = document.querySelector('.ovfile .tag'); if (tag) { tag.className = 'tag' + (on.checked ? ' on' : ''); tag.textContent = on.checked ? '✓ Ready' : 'Off'; }
+    } catch (e) { on.checked = !on.checked; }
+  };
+})();`;
+
 async function eventPage(e, base) {
   const photos = photosOfEvent(e.id);
   const onBooth = boothEvent()?.id === e.id;
@@ -954,7 +1032,7 @@ async function eventPage(e, base) {
   return page(
     e.name,
     "events",
-    `<style>${EVENT_FORM_CSS}${COVER_CSS}${BOOTH_CSS}
+    `<style>${EVENT_FORM_CSS}${COVER_CSS}${BOOTH_CSS}${OVERLAY_CSS}
 .evhead{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:0 0 4px}
 .cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start;margin-top:18px}
 @media (max-width:860px){.cols{grid-template-columns:1fr}}
@@ -999,14 +1077,17 @@ ${coverEditor({ ...DEFAULT_COVER, ...(e.cover || {}) }, `/admin/api/events/${e.i
 <div class="panel" id="boothsettings" style="margin-top:20px"><h2><span class="step">5</span>Booth settings</h2>
 <p class="muted" style="margin:0 0 18px">Countdowns, photo review and mirroring for this event's booth.</p>
 <div style="max-width:760px">${boothSettingsBlock({ ...(loadSettings().booth || {}), ...(e.booth || {}) }, `/admin/api/events/${e.id}/booth-settings`)}</div></div>
-<div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">6</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
+<div class="panel" id="overlay" style="margin-top:20px"><h2><span class="step">6</span>Photo overlay <span style="font-weight:600;font-size:14px;color:var(--muted)">· 4 × 6 inch</span></h2>
+<p class="muted" style="margin:0 0 18px">A frame printed on every photo from this event – names, date, logo. Applies to new photos from now on.</p>
+${overlayBlock(e, listPhotos().find((p) => !p.overlay)?.id ? `/photos/${listPhotos().find((p) => !p.overlay).id}.jpg` : "")}</div>
+<div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">7</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
 ${photos.length ? `<div class="right"><a class="btn" href="/admin/events/${e.id}/zip">${ICON.download} Download all</a></div>` : ""}</div>
 ${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
 ${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
 ${photos.length ? `<div class="grid" style="margin-top:12px">${photos.map((p) => photoCard(p, "event", `/admin/thumb/${p.id}`)).join("")}</div>` : `<p class="muted">No photos yet. Photos taken on the booth during the event appear here.</p>`}
 ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: photoCaption(p) })), true)}
 ${photoBulkBar()}
-<script>${EVENT_FORM_JS}
+<script>${EVENT_FORM_JS}${OVERLAY_JS(e.id)}
 const api = '/admin/api/events/${e.id}';
 $('save').onclick = async () => { $('save').disabled = true; try{ await send(api, formData(), $('msg')); setTimeout(() => location.reload(), 600); }catch(e){} finally{ $('save').disabled = false; } };
 $('del').onclick = async () => { if (!(await ask({ title: 'Delete this event?', text: 'Its photos are kept (they move to “not in any event”), but the album link stops working.', ok: 'Delete event', danger: true }))) return;
@@ -1252,7 +1333,9 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
   app.post("/admin/api/events/:id/delete", sameSiteJson, (req, res) => {
     const events = loadEvents();
     if (!events.some((e) => e.id === req.params.id)) return res.status(404).json({ error: "That event no longer exists." });
+    const gone = events.find((e) => e.id === req.params.id);
     saveEvents(events.filter((e) => e.id !== req.params.id));
+    if (OVERLAY_NAME.test(gone.overlay?.file || "")) fs.rmSync(path.join(OVERLAY_DIR, gone.overlay.file), { force: true });
     const settings = loadSettings();
     if (settings.pinnedEventId === req.params.id) saveSettings({ ...settings, pinnedEventId: null });
     tidyCovers();
@@ -1331,6 +1414,77 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
       console.log(`[admin] start-screen video uploaded: ${name} (${Math.round(size / 1e5) / 10} MB)`);
       res.json({ ok: true, file: name, url: `/cover/${name}` });
     });
+  });
+
+  // ---------- Event overlay (4x6 PNG frame) ----------
+  app.get("/admin/overlay/:file", (req, res, next) => {
+    if (!OVERLAY_NAME.test(req.params.file)) return next();
+    res.sendFile(path.join(OVERLAY_DIR, req.params.file), { maxAge: "30d", immutable: true }, (err) => err && next());
+  });
+  // Blank 4x6 template: see-through, with a dashed "safe area" guide to hide before exporting.
+  let templatePng = null;
+  app.get("/admin/overlay-template.png", async (req, res) => {
+    if (!templatePng) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1800">
+<rect x="60" y="60" width="1080" height="1680" fill="none" stroke="#ff00aa" stroke-width="4" stroke-dasharray="24 16"/>
+<text x="600" y="880" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="44" font-weight="700" fill="#ff00aa">4 × 6 inch · 1200 × 1800 px</text>
+<text x="600" y="940" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="30" fill="#ff00aa">Keep the middle see-through. Keep text inside the dashed line.</text>
+<text x="600" y="985" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="30" fill="#ff00aa">Hide this guide, then export as PNG with a transparent background.</text></svg>`;
+      templatePng = await sharp(Buffer.from(svg)).png().toBuffer();
+    }
+    res.type("png").send(templatePng);
+  });
+  app.post("/admin/api/events/:id/overlay", (req, res) => {
+    const origin = req.get("origin");
+    if (origin && origin !== `${req.protocol}://${req.get("host")}`) return res.status(403).json({ error: "Not allowed." });
+    if (!req.is("image/png")) return res.status(415).json({ error: "Please use a PNG file (the overlay needs a see-through middle)." });
+    if (!loadEvents().some((e) => e.id === req.params.id)) return res.status(404).json({ error: "That event no longer exists." });
+    const MAX = 25 * 1024 * 1024;
+    const chunks = [];
+    let size = 0, done = false;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX && !done) { done = true; res.status(413).json({ error: "That file is too big. Please keep the overlay under 25 MB." }); req.destroy(); }
+      else chunks.push(c);
+    });
+    req.on("end", async () => {
+      if (done) return;
+      done = true;
+      const buf = Buffer.concat(chunks);
+      let meta;
+      try { meta = await sharp(buf).metadata(); } catch { return res.status(400).json({ error: "Could not read that file. Export it again as PNG." }); }
+      const { width: w, height: h } = meta;
+      if (meta.format !== "png") return res.status(415).json({ error: "Please use a PNG file." });
+      if (w > h) return res.status(400).json({ error: `This overlay is landscape (${w} × ${h} px). Booth photos are portrait: 4 inch wide × 6 inch tall, 1200 × 1800 px.` });
+      if (Math.abs(w / h - 2 / 3) > 0.015) return res.status(400).json({ error: `This isn't the 4 × 6 shape (it's ${w} × ${h} px), so it would be stretched. Make it 1200 × 1800 px.` });
+      if (w < 600) return res.status(400).json({ error: `This is too small (${w} × ${h} px) and would print blurry. Make it 1200 × 1800 px.` });
+      if (!meta.hasAlpha) return res.status(400).json({ error: "This PNG has no see-through part, so it would cover the whole photo. Export it with a transparent background." });
+      // The middle must be (mostly) see-through, or it would hide the guests.
+      const mid = await sharp(buf).ensureAlpha().extract({ left: Math.round(w * 0.3), top: Math.round(h * 0.3), width: Math.round(w * 0.4), height: Math.round(h * 0.3) }).extractChannel(3).stats();
+      if (mid.channels[0].mean > 200) return res.status(400).json({ error: "The middle of this overlay isn't see-through, so it would cover the guests. Keep the middle empty and export with a transparent background." });
+      const file = `overlay-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.png`;
+      await sharp(buf).resize(1200, 1800, { fit: "fill" }).png().toFile(path.join(OVERLAY_DIR, file));
+      let name = "overlay.png";
+      try { name = decodeURIComponent(req.get("x-file-name") || name).replace(/[^\w .()&+-]/g, "").slice(0, 80) || name; } catch {}
+      let old = null;
+      const ok = updateEvent(req.params.id, res, (e) => {
+        old = e.overlay?.file;
+        e.overlay = { file, name, uploadedAt: new Date().toISOString(), on: true, origW: w, origH: h, kb: Math.round(buf.length / 1024) };
+      });
+      if (!ok) return fs.rmSync(path.join(OVERLAY_DIR, file), { force: true });
+      if (OVERLAY_NAME.test(old || "")) fs.rmSync(path.join(OVERLAY_DIR, old), { force: true });
+      console.log(`[admin] overlay uploaded for event ${req.params.id}: ${w}x${h}`);
+      res.json({ ok: true, file });
+    });
+  });
+  app.post("/admin/api/events/:id/overlay/on", sameSiteJson, (req, res) => {
+    if (updateEvent(req.params.id, res, (e) => { if (e.overlay) e.overlay.on = req.body?.on !== false; })) res.json({ ok: true, message: req.body?.on === false ? "Overlay off ✓" : "Overlay on ✓" });
+  });
+  app.post("/admin/api/events/:id/overlay/delete", sameSiteJson, (req, res) => {
+    let old = null;
+    if (!updateEvent(req.params.id, res, (e) => { old = e.overlay?.file; delete e.overlay; })) return;
+    if (OVERLAY_NAME.test(old || "")) fs.rmSync(path.join(OVERLAY_DIR, old), { force: true });
+    res.json({ ok: true, message: "Overlay removed ✓" });
   });
 
   // Booth settings: per event, and the default for the main address
