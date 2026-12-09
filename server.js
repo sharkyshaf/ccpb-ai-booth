@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, loadVisibleThemes, loadEvents, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 33,
+    version: 34,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -212,25 +212,47 @@ const ADMIN_WHATSAPP = "601154237298"; // shown as +60 11-5423 7298
 const photoCode = (id) => String(id).slice(0, 6);
 const whatsappLink = (id) =>
   `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(`Hi Cetak Cetak Photobooth, I removed my AI photo by mistake. Can you bring it back? Photo code: ${photoCode(id)}`)}`;
-const mistakeHelp = (id) => `<p class="mistake"><b>Removed it by mistake?</b><br>WhatsApp our admin at <a href="${whatsappLink(id)}" target="_blank" rel="noopener">+60 11-5423 7298</a><br>
-or visit our printing station now (if the booth is still running at your event).</p>
+// The event a photo belongs to: name, "Tue, 8 Dec 2026", "8:00 pm – 11:00 pm", and whether the booth is still running.
+const MY_TZ = "Asia/Kuala_Lumpur";
+function photoEvent(meta) {
+  const e = meta && meta.eventId && loadEvents().find((x) => x.id === meta.eventId);
+  if (!e) return null;
+  const { start, end } = eventTimes(e);
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone: MY_TZ, weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(start);
+  const t = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: MY_TZ, hour: "numeric", minute: "2-digit", hour12: true }).format(ms);
+  return { name: e.name, day, time: `${t(start)} – ${t(end)}`, endTime: t(end), location: e.location || "", open: Date.now() < end };
+}
+const eventBox = (ev) =>
+  ev ? `<div class="evbox"><b>${escapeHtml(ev.name)}</b><span>${escapeHtml(ev.day)} · ${escapeHtml(ev.time)}</span>${ev.location ? `<span>${escapeHtml(ev.location)}</span>` : ""}</div>` : "";
+// While the event is on: visit the printing station or WhatsApp. After it ends: WhatsApp only.
+const mistakeHelp = (id, ev) => {
+  const phone = `<a href="${whatsappLink(id)}" target="_blank" rel="noopener">+60 11-5423 7298</a>`;
+  const how = ev && ev.open
+    ? `Visit our printing station now – the booth is open until ${escapeHtml(ev.endTime)}.<br>Or WhatsApp our admin at ${phone}.`
+    : ev
+      ? `The booth has closed, but you can WhatsApp our admin at ${phone}.`
+      : `WhatsApp our admin at ${phone}, or visit our printing station if the booth is still running at your event.`;
+  return `<p class="mistake"><b>Removed it by mistake?</b><br>${how}</p>
 <a class="wa" href="${whatsappLink(id)}" target="_blank" rel="noopener">WhatsApp our admin</a>
 <p class="code">Photo code: <b>${photoCode(id)}</b></p>`;
+};
 const MISTAKE_CSS = `.mistake{margin-top:16px!important}.mistake a{color:#1d1b1c;font-weight:700;white-space:nowrap}
 .wa{display:inline-block;margin-top:14px;padding:11px 22px;border-radius:999px;background:#25D366;color:#fff;font-weight:700;text-decoration:none;font-size:15px}
-.code{font-size:13px;color:#6d6a6c!important;margin-top:12px!important}`;
+.code{font-size:13px;color:#6d6a6c!important;margin-top:12px!important}
+.evbox{display:flex;flex-direction:column;gap:2px;background:#f4f3f4;border-radius:12px;padding:10px 14px;margin:14px 0 4px;font-size:14px;color:#4a4749}
+.evbox b{font-size:15px;color:#1d1b1c}`;
 
-function removedPage(id, byGuest) {
+function removedPage(id, byGuest, ev) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
 .box{max-width:420px;background:#fff;border-radius:18px;padding:28px 24px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
-h2{font-family:"Montserrat",sans-serif;font-size:28px;margin:0 0 10px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}${MISTAKE_CSS}</style></head><body>
-<div class="box"><img src="/logo-day.png" alt="Cetak Cetak Photobooth" style="width:140px;display:block;margin:0 auto 14px">${
+h2{font-family:"Montserrat",sans-serif;font-size:24px;line-height:1.25;margin:0 0 6px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}${MISTAKE_CSS}</style></head><body>
+<div class="box"><img src="/logo-day.png" alt="Cetak Cetak Photobooth" style="width:92px;display:block;margin:0 auto 12px">${
     byGuest
-      ? `<h2>We have removed the photo based on your request</h2><p>It's no longer in the event album.</p>${mistakeHelp(id)}`
-      : `<h2>This photo has been removed</h2><p>It's no longer in the event album. Questions? WhatsApp our admin at <a href="${whatsappLink(id)}" target="_blank" rel="noopener" style="color:#1d1b1c;font-weight:700;white-space:nowrap">+60 11-5423 7298</a>.</p><p class="code">Photo code: <b>${photoCode(id)}</b></p>`
+      ? `<h2>We have removed the photo based on your request</h2>${eventBox(ev)}<p>It's no longer in the event album.</p>${mistakeHelp(id, ev)}`
+      : `<h2>This photo has been removed</h2>${eventBox(ev)}<p>It's no longer in the event album. Questions? WhatsApp our admin at <a href="${whatsappLink(id)}" target="_blank" rel="noopener" style="color:#1d1b1c;font-weight:700;white-space:nowrap">+60 11-5423 7298</a>.</p><p class="code">Photo code: <b>${photoCode(id)}</b></p>`
   }
 <p class="small">Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div></body></html>`;
 }
@@ -240,18 +262,21 @@ app.get("/p/:id", (req, res) => {
   if (!fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) {
     // Removed (guest asked, or staff deleted) – it's in the archive, so say so kindly.
     if (id && fs.existsSync(path.join(DELETED_DIR, `${id}.jpg`))) {
-      let reason = "";
+      let meta = {};
       try {
-        reason = JSON.parse(fs.readFileSync(path.join(DELETED_DIR, `${id}.json`), "utf8")).archivedReason;
+        meta = JSON.parse(fs.readFileSync(path.join(DELETED_DIR, `${id}.json`), "utf8"));
       } catch {}
-      return res.status(410).send(removedPage(id, reason !== "staff"));
+      res.set("Cache-Control", "no-store");
+      return res.status(410).send(removedPage(id, meta.archivedReason !== "staff", photoEvent(meta)));
     }
     return res.status(404).send("Photo not found.");
   }
   let albumLink = "";
   let deleteRequested = false;
+  let photoEv = null;
   try {
     const meta = JSON.parse(fs.readFileSync(path.join(META_DIR, `${id}.json`), "utf8"));
+    photoEv = photoEvent(meta);
     deleteRequested = !!meta.deleteRequestedAt;
     const ev = meta.eventId && loadEvents().find((e) => e.id === meta.eventId && e.albumOn);
     if (ev && !deleteRequested) albumLink = `<a class="btn ghost" href="/album/${ev.albumToken}">See all photos from ${escapeHtml(ev.name)}</a>`;
@@ -306,7 +331,7 @@ document.getElementById('yes').onclick = async () => {
     const r = await fetch('/api/photos/${id}/request-delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (!r.ok) throw new Error();
     ask.classList.remove('on');
-    document.getElementById('privacy').innerHTML = ${JSON.stringify(`<h3>Photo removed ✓</h3><p class="done">We have removed the photo based on your request.</p>${mistakeHelp(id)}`).replace(/</g, "\\u003c")};
+    document.getElementById('privacy').innerHTML = ${JSON.stringify(`<h3>Photo removed ✓</h3><p class="done">We have removed the photo based on your request.</p>${mistakeHelp(id, photoEv)}`).replace(/</g, "\\u003c")};
     document.querySelectorAll('a.btn.ghost').forEach(a => a.remove()); // album link
   }catch(e){ yes.disabled = false; yes.textContent = 'Try again'; }
 };
