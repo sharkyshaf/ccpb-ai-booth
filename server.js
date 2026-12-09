@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 35,
+    version: 38,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -233,39 +233,80 @@ function photoEvent(meta) {
   const t = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: MY_TZ, hour: "numeric", minute: "2-digit", hour12: true }).format(ms);
   return { name: e.name, day, time: `${t(start)} – ${t(end)}`, endTime: t(end), location: e.location || "", open: Date.now() < end };
 }
-const eventBox = (ev) =>
-  ev ? `<div class="evbox"><b>${escapeHtml(ev.name)}</b><span>${escapeHtml(ev.day)} · ${escapeHtml(ev.time)}</span>${ev.location ? `<span>${escapeHtml(ev.location)}</span>` : ""}</div>` : "";
-// While the event is on: visit the printing station or WhatsApp. After it ends: WhatsApp only.
-const mistakeHelp = (id, ev) => {
-  const phone = `<a href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">+60 11-5423 7298</a>`;
-  const how = ev && ev.open
-    ? `Visit our printing station now – the booth is open until ${escapeHtml(ev.endTime)}.<br>Or WhatsApp our admin at ${phone}.`
-    : ev
-      ? `The booth has closed, but you can WhatsApp our admin at ${phone}.`
-      : `WhatsApp our admin at ${phone}, or visit our printing station if the booth is still running at your event.`;
-  return `<p class="mistake"><b>Removed it by mistake?</b><br>${how}</p>
-<a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">WhatsApp our admin</a>
-<p class="code">Photo code: <b>${photoCode(id)}</b></p>`;
+// ---------- Guest "photo removed" design (Draft A "Clean & elegant", chosen by Shaf 9 Dec 2026) ----------
+// White card, thin rainbow line on top (the logo's dot colours), colour only in small accents.
+const BRAND = { red: "#ff0012", yellow: "#ffc900", green: "#3eb607", blue: "#0080ff", purple: "#b600ff", booth: "#c83935" };
+const gIcon = (d, size = 17) =>
+  `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const GICON = {
+  cal: gIcon(`<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>`),
+  clock: gIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`),
+  pin: gIcon(`<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>`),
+  chat: gIcon(`<path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.2z"/>`, 20),
+  check: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
 };
-const MISTAKE_CSS = `.mistake{margin-top:16px!important}.mistake a{color:#1d1b1c;font-weight:700;white-space:nowrap}
-.wa{display:inline-block;margin-top:14px;padding:11px 22px;border-radius:999px;background:#25D366;color:#fff;font-weight:700;text-decoration:none;font-size:15px}
-.code{font-size:13px;color:#6d6a6c!important;margin-top:12px!important}
-.evbox{display:flex;flex-direction:column;gap:2px;background:#f4f3f4;border-radius:12px;padding:10px 14px;margin:14px 0 4px;font-size:14px;color:#4a4749}
-.evbox b{font-size:15px;color:#1d1b1c}`;
+const rainbowDots = () =>
+  `<div class="rd" aria-hidden="true">${[BRAND.red, BRAND.red, BRAND.yellow, BRAND.yellow, BRAND.green, BRAND.green, BRAND.blue, BRAND.blue, BRAND.purple, BRAND.purple].map((c) => `<i style="background:${c}"></i>`).join("")}</div>`;
+const phoneB = `<b style="white-space:nowrap">+60 11-5423 7298</b>`;
+
+// Event details: name, date, time, place
+const eventBox = (ev) =>
+  ev
+    ? `<div class="ev"><b>${escapeHtml(ev.name)}</b><div><span style="color:${BRAND.blue}">${GICON.cal}</span>${escapeHtml(ev.day)}</div>
+<div><span style="color:${BRAND.purple}">${GICON.clock}</span>${escapeHtml(ev.time)}</div>${ev.location ? `<div><span style="color:${BRAND.booth}">${GICON.pin}</span>${escapeHtml(ev.location)}</div>` : ""}</div>`
+    : "";
+
+// "Removed it by mistake?" – while the event is on: printing station or WhatsApp. After it ends: WhatsApp only.
+const mistakeHelp = (id, ev) => {
+  const how = ev && ev.open
+    ? `Visit our printing station now – open until <b>${escapeHtml(ev.endTime)}</b>.<br>Or WhatsApp our admin at ${phoneB}.`
+    : ev
+      ? `The booth has closed, but you can WhatsApp our admin at ${phoneB}.`
+      : `WhatsApp our admin at ${phoneB}, or visit our printing station if the booth is still running at your event.`;
+  return `<div class="mk"><h3>Removed it by mistake?</h3><p class="help">${how}</p>
+<a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our admin</a>
+<div class="code">Photo code <b>${photoCode(id)}</b></div></div>`;
+};
+const MISTAKE_CSS = `
+.mk h3{font-size:15px;font-weight:700;margin:20px 0 6px;color:#1d1b1c}
+.mk .help{font-size:14px;color:#4a4749;line-height:1.55;margin:0}
+.mk .help b{color:#1d1b1c}
+.wa{display:flex;align-items:center;justify-content:center;gap:8px;margin:16px 0 0;padding:13px;border-radius:999px;background:#25D366;color:#fff!important;font-weight:700;text-decoration:none;font-size:15px}
+.code{margin-top:14px;font-size:13px;color:#8a8789}.code b{color:#1d1b1c;letter-spacing:.08em}
+.ev{margin:20px 0 0;padding:16px 0;border-top:1px solid #eee;border-bottom:1px solid #eee}
+.ev b{display:block;font-size:16px;margin-bottom:8px;color:#1d1b1c}
+.ev div{display:flex;align-items:center;justify-content:center;gap:7px;font-size:14px;color:#4a4749;margin-top:4px}
+.ev svg{display:block}
+.rd{display:flex;gap:6px;justify-content:center}.rd i{width:7px;height:7px;border-radius:50%;display:block}`;
 
 function removedPage(id, byGuest, ev) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
-<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
-.box{max-width:420px;background:#fff;border-radius:18px;padding:28px 24px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
-h2{font-family:"Montserrat",sans-serif;font-size:24px;line-height:1.25;margin:0 0 6px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}${MISTAKE_CSS}</style></head><body>
-<div class="box"><img src="/logo-day.png" alt="Cetak Cetak Photobooth" style="width:92px;display:block;margin:0 auto 12px">${
-    byGuest
-      ? `<h2>We have removed the photo based on your request</h2>${eventBox(ev)}<p>It's no longer in the event album.</p>${mistakeHelp(id, ev)}`
-      : `<h2>This photo has been removed</h2>${eventBox(ev)}<p>It's no longer in the event album. Questions? WhatsApp our admin at <a href="${whatsappLink(id, ev)}" target="_blank" rel="noopener" style="color:#1d1b1c;font-weight:700;white-space:nowrap">+60 11-5423 7298</a>.</p><p class="code">Photo code: <b>${photoCode(id)}</b></p>`
-  }
-<p class="small">Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div></body></html>`;
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center}
+.card{position:relative;width:100%;max-width:420px;background:#fff;border-radius:22px;padding:30px 24px 24px;box-shadow:0 12px 36px rgba(0,0,0,.08);overflow:hidden}
+.card:before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:linear-gradient(90deg,${BRAND.red},${BRAND.yellow},${BRAND.green},${BRAND.blue},${BRAND.purple})}
+.logo{width:84px;display:block;margin:0 auto}
+.ok{width:46px;height:46px;border-radius:50%;background:${BRAND.green};color:#fff;display:flex;align-items:center;justify-content:center;margin:20px auto 12px}
+h1{font-size:22px;font-weight:700;line-height:1.3;margin:0}
+.sub{color:#6d6a6c;font-size:14px;margin:8px 0 0}
+.foot{margin-top:22px}.foot p{font-size:12px;color:#8a8789;margin:10px 0 0}
+${MISTAKE_CSS}
+</style></head><body><main class="card">
+<img class="logo" src="/logo-day.png" alt="Cetak Cetak Photobooth">
+<div class="ok">${GICON.check}</div>
+<h1>${byGuest ? "We have removed the photo based on your request" : "This photo has been removed"}</h1>
+<p class="sub">It's no longer in the event album.</p>
+${eventBox(ev)}
+${
+  byGuest
+    ? mistakeHelp(id, ev)
+    : `<div class="mk"><h3>Questions?</h3><p class="help">WhatsApp our admin at ${phoneB}.</p><a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our admin</a><div class="code">Photo code <b>${photoCode(id)}</b></div></div>`
+}
+<div class="foot">${rainbowDots()}<p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div>
+</main></body></html>`;
 }
 
 app.get("/p/:id", (req, res) => {
