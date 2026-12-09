@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 38,
+    version: 39,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -231,7 +231,7 @@ function photoEvent(meta) {
   const { start, end } = eventTimes(e);
   const day = new Intl.DateTimeFormat("en-GB", { timeZone: MY_TZ, weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(start);
   const t = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: MY_TZ, hour: "numeric", minute: "2-digit", hour12: true }).format(ms);
-  return { name: e.name, day, time: `${t(start)} – ${t(end)}`, endTime: t(end), location: e.location || "", open: Date.now() < end };
+  return { name: e.name, day, time: `${t(start)} – ${t(end)}`, endTime: t(end), endMs: end, location: e.location || "", open: Date.now() < end };
 }
 // ---------- Guest "photo removed" design (Draft A "Clean & elegant", chosen by Shaf 9 Dec 2026) ----------
 // White card, thin rainbow line on top (the logo's dot colours), colour only in small accents.
@@ -258,11 +258,12 @@ const eventBox = (ev) =>
 
 // "Removed it by mistake?" – while the event is on: printing station or WhatsApp. After it ends: WhatsApp only.
 const mistakeHelp = (id, ev) => {
-  const how = ev && ev.open
-    ? `Visit our printing station now – open until <b>${escapeHtml(ev.endTime)}</b>.<br>Or WhatsApp our admin at ${phoneB}.`
-    : ev
-      ? `The booth has closed, but you can WhatsApp our admin at ${phoneB}.`
-      : `WhatsApp our admin at ${phoneB}, or visit our printing station if the booth is still running at your event.`;
+  // Both texts are on the page; the countdown script swaps to "ended" when the time runs out.
+  const ended = ev ? `<span class="ended"><b>The event has ended</b> (at ${escapeHtml(ev.endTime)}).<br>You can still WhatsApp our admin at ${phoneB}.</span>` : "";
+  const how = ev
+    ? `<span class="live"${ev.open ? "" : " hidden"}>Visit our printing station now – the event ends at <b>${escapeHtml(ev.endTime)}</b>.
+<span class="cdn" data-end="${ev.endMs}"></span>Or WhatsApp our admin at ${phoneB}.</span>${ev.open ? ended.replace('class="ended"', 'class="ended" hidden') : ended}`
+    : `WhatsApp our admin at ${phoneB}, or visit our printing station if the booth is still running at your event.`;
   return `<div class="mk"><h3>Removed it by mistake?</h3><p class="help">${how}</p>
 <a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our admin</a>
 <div class="code">Photo code <b>${photoCode(id)}</b></div></div>`;
@@ -277,7 +278,22 @@ const MISTAKE_CSS = `
 .ev b{display:block;font-size:16px;margin-bottom:8px;color:#1d1b1c}
 .ev div{display:flex;align-items:center;justify-content:center;gap:7px;font-size:14px;color:#4a4749;margin-top:4px}
 .ev svg{display:block}
-.rd{display:flex;gap:6px;justify-content:center}.rd i{width:7px;height:7px;border-radius:50%;display:block}`;
+.rd{display:flex;gap:6px;justify-content:center}.rd i{width:7px;height:7px;border-radius:50%;display:block}
+.cdn{display:block;width:max-content;margin:10px auto;padding:8px 16px;border-radius:999px;background:#fff6d6;color:#1d1b1c;font-size:14px;font-weight:600}
+.cdn b{font-variant-numeric:tabular-nums;color:${BRAND.booth}}
+[hidden]{display:none!important}`;
+// Ticks every second: "Closes in 1h 23m 45s". When it reaches 0, shows "The event has ended".
+const COUNTDOWN_JS = `<script>
+setInterval(function tick(){
+  document.querySelectorAll('.cdn').forEach(function(el){
+    var left = +el.dataset.end - Date.now(), help = el.closest('.help');
+    if (left <= 0){ var l = help.querySelector('.live'), e = help.querySelector('.ended'); if (l) l.hidden = true; if (e) e.hidden = false; return; }
+    var s = Math.floor(left / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60, p = function(n){ return (n < 10 ? '0' : '') + n; };
+    el.innerHTML = '⏳ Closes in <b>' + (h ? h + 'h ' + p(m) + 'm ' + p(sec) + 's' : m ? m + 'm ' + p(sec) + 's' : sec + 's') + '</b>';
+  });
+  return tick;
+}(), 1000);
+</script>`;
 
 function removedPage(id, byGuest, ev) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -306,7 +322,7 @@ ${
     : `<div class="mk"><h3>Questions?</h3><p class="help">WhatsApp our admin at ${phoneB}.</p><a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our admin</a><div class="code">Photo code <b>${photoCode(id)}</b></div></div>`
 }
 <div class="foot">${rainbowDots()}<p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div>
-</main></body></html>`;
+</main>${COUNTDOWN_JS}</body></html>`;
 }
 
 app.get("/p/:id", (req, res) => {
@@ -387,7 +403,7 @@ document.getElementById('yes').onclick = async () => {
     document.querySelectorAll('a.btn.ghost').forEach(a => a.remove()); // album link
   }catch(e){ yes.disabled = false; yes.textContent = 'Try again'; }
 };
-</script></body></html>`);
+</script>${COUNTDOWN_JS}</body></html>`);
 });
 
 // ---------- Staff dashboard (/admin) – see admin.js ----------
