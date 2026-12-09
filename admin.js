@@ -144,6 +144,9 @@ const ICON = {
   trash: svg(`<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>`),
   restore: svg(`<path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v5h5"/>`),
   tick: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>`,
+  cal: svg(`<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>`),
+  clock: svg(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`),
+  pin: svg(`<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>`),
   archive: svg(`<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9"/><path d="M10 13h4"/>`),
 };
 
@@ -560,20 +563,17 @@ ${photoBulkBar()}`
 
 
 // ---------- Cover editor (default cover, and each event's own cover) ----------
-function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) {
-  const imgUrl = c.image ? `/cover/${c.image}` : "";
-  return page(
-    heading,
-    active,
-    `<style>
-.cols{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:28px;align-items:start}
-@media (max-width:760px){.cols{grid-template-columns:1fr}}
-.preview{position:relative;width:100%;max-width:320px;aspect-ratio:9/16;border-radius:18px;overflow:hidden;background:#E7E6E7 center/cover no-repeat;box-shadow:0 10px 30px rgba(0,0,0,.15);margin:0 auto}
+// The start-screen editor (preview + form). Used on the Start screen tab and inside each event page.
+// All element ids start with "cv-" so it can sit on a page that has its own form.
+const COVER_CSS = `
+.cvcols{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:28px;align-items:start}
+@media (max-width:760px){.cvcols{grid-template-columns:1fr}}
+.preview{position:relative;width:100%;max-width:300px;aspect-ratio:9/16;border-radius:18px;overflow:hidden;background:#E7E6E7 center/cover no-repeat;box-shadow:0 10px 30px rgba(0,0,0,.15);margin:0 auto}
 .preview .shade{position:absolute;inset:0}
 .preview .txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:0 18px 16%;text-align:center}
 .preview .eb{letter-spacing:.3em;text-transform:uppercase;font-size:9px;opacity:.75;margin-bottom:6px}
-.preview .ti{font-family:"Montserrat",sans-serif;font-weight:600;font-size:34px;line-height:1.05;white-space:pre-line}
-.preview .tg{font-family:"Montserrat",sans-serif;font-style:italic;font-size:14px;opacity:.8;margin-top:6px}
+.preview .ti{font-weight:600;font-size:32px;line-height:1.05;white-space:pre-line}
+.preview .tg{font-style:italic;font-size:14px;opacity:.8;margin-top:6px}
 .preview .bt{margin-top:14px;border-radius:999px;padding:9px 22px;font-weight:700;font-size:12px}
 .preview.dark{color:#1d1b1c} .preview.dark .bt{background:#1d1b1c;color:#fff}
 .preview.light{color:#fff} .preview.light .bt{background:#fff;color:#1d1b1c}
@@ -583,40 +583,42 @@ function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) 
 .preview.dark .logo.night,.preview.light .logo.day{display:none}
 .radio{display:flex;gap:16px;flex-wrap:wrap;font-size:15px}
 .radio label{display:flex;gap:6px;align-items:center;font-weight:500;margin:0}
-.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:20px}
-.file{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-</style>
-${pageHead(heading, intro, "", back)}
-<div class="cols">
-<div><div id="pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
-<div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><div class="txt"><div class="eb" id="pvTop"></div><div class="ti" id="pvTitle"></div><div class="tg" id="pvTag"></div><div class="bt" id="pvBtn"></div></div></div>
+.cvfile{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cvacts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:20px}`;
+
+function coverEditor(c, saveUrl) {
+  const imgUrl = c.image ? `/cover/${c.image}` : "";
+  return `<div class="cvcols">
+<div><div id="cv-pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
+<div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><div class="txt"><div class="eb" id="cv-pvTop"></div><div class="ti" id="cv-pvTitle"></div><div class="tg" id="cv-pvTag"></div><div class="bt" id="cv-pvBtn"></div></div></div>
 <p class="muted" style="text-align:center">Preview (the Roam screen)</p></div>
-<div class="panel">
+<div>
 <label>Background photo <small>– portrait works best, e.g. 1080×1920 or bigger</small></label>
-<div class="file"><input type="file" id="file" accept="image/*"><button class="btn ghost" id="remove" type="button" ${imgUrl ? "" : "hidden"}>Remove photo</button></div>
-<label for="topLine">Small line at the top <small>– e.g. client or event name</small></label><input type="text" id="topLine" maxlength="60">
-<label for="title">Big title <small>– press Enter for a second line</small></label><textarea id="title" maxlength="80" style="min-height:70px"></textarea>
-<label for="tagline">Tagline <small>– e.g. "Aiman &amp; Sofea · 12.12.2026"</small></label><input type="text" id="tagline" maxlength="100">
-<label for="buttonText">Button text</label><input type="text" id="buttonText" maxlength="30">
+<div class="cvfile"><input type="file" id="cv-file" accept="image/*"><button class="btn ghost sm" id="cv-remove" type="button" ${imgUrl ? "" : "hidden"}>Remove photo</button></div>
+<label for="cv-topLine">Small line at the top <small>– e.g. client or event name</small></label><input type="text" id="cv-topLine" maxlength="60">
+<label for="cv-title">Big title <small>– press Enter for a second line</small></label><textarea id="cv-title" maxlength="80" style="min-height:70px"></textarea>
+<label for="cv-tagline">Tagline <small>– e.g. "Aiman &amp; Sofea · 12.12.2026"</small></label><input type="text" id="cv-tagline" maxlength="100">
+<label for="cv-buttonText">Button text</label><input type="text" id="cv-buttonText" maxlength="30">
 <label>Text colour</label>
-<div class="radio"><label><input type="radio" name="ts" value="dark"> Dark text (for light photos)</label>
-<label><input type="radio" name="ts" value="light"> White text (for dark photos)</label></div>
-<div class="actions"><button class="btn" id="save" type="button">Save start screen</button><button class="btn ghost" id="reset" type="button">Back to default text</button><span class="msg" id="msg"></span></div>
+<div class="radio"><label><input type="radio" name="cv-ts" value="dark"> Dark text (for light photos)</label>
+<label><input type="radio" name="cv-ts" value="light"> White text (for dark photos)</label></div>
+<div class="cvacts"><button class="btn" id="cv-save" type="button">Save start screen</button><button class="btn ghost" id="cv-reset" type="button">Back to default text</button><span class="msg" id="cv-msg"></span></div>
 </div></div>
 <script>
+(function(){
 const saved = ${jsonForScript(c)}, defaults = ${jsonForScript(DEFAULT_COVER)};
-const $ = (id) => document.getElementById(id), pv = $('pv');
+const $ = (id) => document.getElementById('cv-' + id), pv = $('pv');
 let newImage = null, removeImage = false;
 function fill(c){ $('topLine').value = c.topLine; $('title').value = c.title; $('tagline').value = c.tagline; $('buttonText').value = c.buttonText;
-  document.querySelector('input[name=ts][value=' + (c.textStyle === 'light' ? 'light' : 'dark') + ']').checked = true; draw(); }
-function style(){ return document.querySelector('input[name=ts]:checked').value; }
+  document.querySelector('input[name=cv-ts][value=' + (c.textStyle === 'light' ? 'light' : 'dark') + ']').checked = true; draw(); }
+function style(){ return document.querySelector('input[name=cv-ts]:checked').value; }
 function draw(){
   $('pvTop').textContent = $('topLine').value; $('pvTitle').textContent = $('title').value;
   $('pvTag').textContent = $('tagline').value; $('pvBtn').textContent = $('buttonText').value || 'Tap to start';
   pv.classList.toggle('dark', style() === 'dark'); pv.classList.toggle('light', style() === 'light');
 }
 ['topLine','title','tagline','buttonText'].forEach(id => $(id).addEventListener('input', draw));
-document.querySelectorAll('input[name=ts]').forEach(r => r.addEventListener('change', draw));
+document.querySelectorAll('input[name=cv-ts]').forEach(r => r.addEventListener('change', draw));
 // Shrink the photo in the browser before sending (fast upload, small file), max 1440×2560.
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0]; if (!f) return;
@@ -642,8 +644,13 @@ $('save').onclick = async () => {
   }catch(e){} finally{ $('save').disabled = false; }
 };
 fill(saved);
-</script>`
-  );
+})();
+</script>`;
+}
+
+// ---------- Start screen tab (the cover when no event is on) ----------
+function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) {
+  return page(heading, active, `<style>${COVER_CSS}</style>${pageHead(heading, intro, "", back)}<div class="panel">${coverEditor(c, saveUrl)}</div>`);
 }
 
 // ---------- Looks tab ----------
@@ -720,23 +727,38 @@ const countdown = (e) => {
 function eventsPage(base) {
   const now = Date.now();
   const onBooth = boothEvent();
-  const counts = new Map();
-  for (const p of listPhotos()) if (p.eventId) counts.set(p.eventId, (counts.get(p.eventId) || 0) + 1);
+  const byEvent = new Map(); // newest first
+  for (const p of listPhotos()) if (p.eventId) (byEvent.get(p.eventId) || byEvent.set(p.eventId, []).get(p.eventId)).push(p);
   const events = loadEvents().map((e) => ({ ...e, t: eventTimes(e) }));
   const coming = events.filter((e) => e.t.end > now).sort((a, b) => a.t.start - b.t.start);
   const past = events.filter((e) => e.t.end <= now).sort((a, b) => b.t.start - a.t.start);
   const card = (e) => {
-    const n = counts.get(e.id) || 0;
-    return `<a class="panel ev" href="/admin/events/${e.id}">
-<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}<span class="tag code">Booth link /${escapeHtml(e.code)}</span>${onBooth?.id === e.id ? `<span class="tag on">On the main booth address now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}</div>
-<div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
-<div class="muted">${n} photo${n === 1 ? "" : "s"} · open ›</div></a>`;
+    const photos = byEvent.get(e.id) || [];
+    const n = photos.length, SHOW = 6;
+    const start = new Date(e.t.start), end = new Date(e.t.end);
+    const thumbs = n
+      ? `<div class="strip">${photos.slice(0, SHOW).map((p) => `<img loading="lazy" src="/admin/thumb/${p.id}" alt="">`).join("")}${n > SHOW ? `<span class="more">+${n - SHOW}</span>` : ""}</div>`
+      : "";
+    return `<a class="panel ev" href="/admin/events/${e.id}"><div class="evmain">
+<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}</div>
+<div class="facts"><span>${ICON.cal} ${escapeHtml(dayLabel(start))}</span><span>${ICON.clock} <b>${escapeHtml(timeLabel(start))} – ${escapeHtml(timeLabel(end))}</b></span>${e.location ? `<span>${ICON.pin} ${escapeHtml(e.location)}</span>` : ""}</div>
+<div class="evtags"><span class="tag code">Booth link /${escapeHtml(e.code)}</span>${onBooth?.id === e.id ? `<span class="tag on">On the main booth address now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}<span class="muted">${n} photo${n === 1 ? "" : "s"} · open ›</span></div>
+</div>${thumbs}</a>`;
   };
   return page(
     "Events",
     "events",
     `<style>
-.ev{display:block;text-decoration:none;color:inherit;margin-bottom:12px}
+.ev{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:center;justify-content:space-between;text-decoration:none;color:inherit;margin-bottom:12px}
+.evmain{min-width:260px;flex:1}
+.facts{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:#4a4749;margin:2px 0 10px}
+.facts span{display:inline-flex;align-items:center;gap:6px}
+.facts svg{width:16px;height:16px;color:var(--muted)}
+.evtags{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.strip{display:flex;gap:6px;align-items:center}
+.strip img{width:56px;height:84px;object-fit:cover;border-radius:8px;background:#f2f1f2}
+.strip .more{display:flex;align-items:center;justify-content:center;width:56px;height:84px;border-radius:8px;background:#efeeef;color:var(--muted);font-weight:700;font-size:14px}
+@media (max-width:640px){.strip img:nth-child(n+4){display:none}}
 .ev:hover{box-shadow:0 6px 20px rgba(0,0,0,.12)}
 .evtop{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:6px}
 .tag.code{background:#fff;border:1.5px solid var(--line);color:var(--ink);letter-spacing:.03em}
@@ -800,7 +822,7 @@ async function eventPage(e, base) {
   return page(
     e.name,
     "events",
-    `<style>${EVENT_FORM_CSS}
+    `<style>${EVENT_FORM_CSS}${COVER_CSS}
 .evhead{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:0 0 4px}
 .cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start;margin-top:18px}
 @media (max-width:860px){.cols{grid-template-columns:1fr}}
@@ -820,14 +842,13 @@ async function eventPage(e, base) {
 <div class="panel"><h2><span class="step">1</span>Event details</h2>${eventForm(e)}
 <div class="actions"><button class="btn" id="save">Save details</button><span class="msg" id="msg"></span><span style="flex:1"></span><button class="btn danger" id="del">Delete event</button></div></div>
 <div class="side">
-<div class="panel"><h2><span class="step">2</span>Booth &amp; start screen</h2>
+<div class="panel"><h2><span class="step">2</span>Booth link</h2>
 <p class="muted" style="margin:4px 0 0">Open this link on the Roam (scan the QR with it, or type it in Chrome). That booth then stays on this event, even if another event is on at the same time. Before the next job, open the next event's link.</p>
 <div class="linkbox"><input type="text" id="boothUrl" readonly value="${escapeHtml(boothUrl)}"><button class="btn ghost" id="bcopy">Copy</button><a class="btn ghost" href="/${escapeHtml(e.code)}" target="_blank" rel="noopener">Open</a></div>
 <img class="qr" src="${boothQr}" alt="QR code for the booth link">
 <label for="code" style="margin-top:4px">Booth code <small>– 3 to 12 letters/numbers, e.g. MAS27</small></label>
 <div class="linkbox" style="margin-top:0"><input type="text" id="code" maxlength="12" value="${escapeHtml(e.code)}" style="text-transform:uppercase"><button class="btn ghost" id="savecode">Change code</button></div>
 <p class="muted" style="margin:0 0 10px">Changing it makes the old link stop working.</p>
-<a class="btn" href="/admin/events/${e.id}/cover">Edit start screen</a>
 <p style="margin:16px 0 8px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)">${boothNote}</p>
 <div class="actions" style="margin-top:0">${pinned ? `<button class="btn ghost sm" id="unpin">Stop using it on the main address</button>` : onBooth ? "" : `<button class="btn ghost sm" id="pin">Use on the main address now</button>`}
 <span class="msg" id="bmsg"></span></div></div>
@@ -840,7 +861,10 @@ ${e.albumOn ? `<div class="linkbox"><input type="text" id="albumUrl" readonly va
 <p style="margin:14px 0 0"><button class="btn danger" id="newlink">Make a new link</button></p><p class="muted" style="margin:6px 0 0">The old link stops working.</p>` : ""}
 <span class="msg" id="amsg"></span></div>
 </div></div>
-<div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">4</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
+<div class="panel" id="startscreen" style="margin-top:20px"><h2><span class="step">4</span>Start screen</h2>
+<p class="muted" style="margin:0 0 14px">What guests see on the booth during this event. Changes show from the next guest.</p>
+${coverEditor({ ...DEFAULT_COVER, ...(e.cover || {}) }, `/admin/api/events/${e.id}/cover`)}</div>
+<div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">5</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
 ${photos.length ? `<div class="right"><a class="btn" href="/admin/events/${e.id}/zip">${ICON.download} Download all</a></div>` : ""}</div>
 ${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
 ${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
