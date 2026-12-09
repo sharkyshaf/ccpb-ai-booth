@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 36,
+    version: 35,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -233,120 +233,39 @@ function photoEvent(meta) {
   const t = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: MY_TZ, hour: "numeric", minute: "2-digit", hour12: true }).format(ms);
   return { name: e.name, day, time: `${t(start)} – ${t(end)}`, endTime: t(end), location: e.location || "", open: Date.now() < end };
 }
-// ---------- Guest "photo removed" design (lively, brand colours from the logo's rainbow dots) ----------
-const BRAND = { red: "#ff0012", yellow: "#ffc900", green: "#3eb607", blue: "#0080ff", purple: "#b600ff", booth: "#c83935" };
-const gIcon = (d, extra = "") => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
-const GICON = {
-  cal: gIcon(`<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>`),
-  clock: gIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`),
-  pin: gIcon(`<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>`),
-  printer: gIcon(`<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>`),
-  chat: gIcon(`<path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.2z"/><path d="M9 9.5c.3 2 2.2 4 4.5 4.6l1-1.1 2 .8-.4 1.6c-3.7.2-7.4-3.4-7.3-7.2l1.6-.4.8 2z" fill="currentColor" stroke="none"/>`),
-  check: `<svg viewBox="0 0 24 24" width="46" height="46" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
-};
-const rainbowDots = (n = 10) =>
-  `<div class="rdots" aria-hidden="true">${Array.from({ length: n }, (_, i) => `<i style="background:${[BRAND.red, BRAND.yellow, BRAND.green, BRAND.blue, BRAND.purple][Math.floor(i / 2) % 5]}"></i>`).join("")}</div>`;
-// Confetti in the background: fixed positions so the page looks the same every time.
-const CONFETTI = [
-  [6, 8, 14, "red", "c"], [88, 6, 10, "blue", "c"], [14, 30, 9, "yellow", "s"], [92, 26, 16, "green", "s"], [4, 58, 12, "purple", "c"],
-  [95, 52, 9, "red", "s"], [10, 84, 16, "blue", "s"], [86, 80, 13, "yellow", "c"], [48, 3, 8, "green", "c"], [52, 96, 10, "purple", "s"],
-  [26, 94, 9, "red", "c"], [74, 95, 12, "green", "c"], [2, 40, 7, "blue", "c"], [98, 66, 8, "purple", "c"], [70, 4, 11, "yellow", "s"],
-];
-const confetti = () =>
-  `<div class="confetti" aria-hidden="true">${CONFETTI.map(
-    ([x, y, s, c, k], i) => `<i class="${k}" style="left:${x}%;top:${y}%;width:${s}px;height:${k === "s" ? Math.round(s * 0.45) : s}px;background:${BRAND[c]};animation-delay:-${(i * 0.7).toFixed(1)}s"></i>`
-  ).join("")}</div>`;
-
-// Event "ticket": name, date, time, place
 const eventBox = (ev) =>
-  ev
-    ? `<div class="ticket"><div class="tk-name">${escapeHtml(ev.name)}</div>
-<div class="tk-row"><span style="color:${BRAND.blue}">${GICON.cal}</span>${escapeHtml(ev.day)}</div>
-<div class="tk-row"><span style="color:${BRAND.purple}">${GICON.clock}</span>${escapeHtml(ev.time)}</div>
-${ev.location ? `<div class="tk-row"><span style="color:${BRAND.booth}">${GICON.pin}</span>${escapeHtml(ev.location)}</div>` : ""}</div>`
-    : "";
-
-// "Removed it by mistake?" – while the event is on: printing station or WhatsApp. After it ends: WhatsApp only.
+  ev ? `<div class="evbox"><b>${escapeHtml(ev.name)}</b><span>${escapeHtml(ev.day)} · ${escapeHtml(ev.time)}</span>${ev.location ? `<span>${escapeHtml(ev.location)}</span>` : ""}</div>` : "";
+// While the event is on: visit the printing station or WhatsApp. After it ends: WhatsApp only.
 const mistakeHelp = (id, ev) => {
-  const wa = `<a class="opt opt-wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener"><span class="oi">${GICON.chat}</span><span class="ot"><b>WhatsApp our admin</b><small>+60 11-5423 7298 · tap to send</small></span><span class="go">›</span></a>`;
-  const station = `<div class="opt opt-st"><span class="oi">${GICON.printer}</span><span class="ot"><b>Visit our printing station</b><small>${
-    ev && ev.open ? `Open now until <b>${escapeHtml(ev.endTime)}</b> – show this page to our crew` : "If the booth is still running at your event"
-  }</small></span></div>`;
-  const closed = ev && !ev.open ? `<p class="closed">The booth has closed – no worries, our admin can still help.</p>` : "";
-  return `<div class="mistake"><h3>Oops, removed it by mistake?</h3>${closed}<div class="opts">${ev && !ev.open ? wa : station + wa}</div>
-<div class="code">Photo code <b>${photoCode(id)}</b></div></div>`;
+  const phone = `<a href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">+60 11-5423 7298</a>`;
+  const how = ev && ev.open
+    ? `Visit our printing station now – the booth is open until ${escapeHtml(ev.endTime)}.<br>Or WhatsApp our admin at ${phone}.`
+    : ev
+      ? `The booth has closed, but you can WhatsApp our admin at ${phone}.`
+      : `WhatsApp our admin at ${phone}, or visit our printing station if the booth is still running at your event.`;
+  return `<p class="mistake"><b>Removed it by mistake?</b><br>${how}</p>
+<a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">WhatsApp our admin</a>
+<p class="code">Photo code: <b>${photoCode(id)}</b></p>`;
 };
-const MISTAKE_CSS = `
-.mistake{margin-top:22px;text-align:center}
-.mistake h3{font-size:18px;font-weight:700;margin:0 0 4px;color:#1d1b1c}
-.closed{font-size:14px;color:#6d6a6c;margin:2px 0 0}
-.opts{display:flex;flex-direction:column;gap:10px;margin-top:14px;text-align:left}
-.opt{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:16px;text-decoration:none;color:#1d1b1c;border:2px solid transparent}
-.opt .oi{flex:none;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff}
-.opt .oi svg{width:22px;height:22px}
-.opt .ot{flex:1;display:flex;flex-direction:column;gap:2px}
-.opt .ot > b{font-size:15px} .opt small{font-size:13px;color:#5d5a5c;line-height:1.4} .opt small b{color:#1d1b1c}
-.opt .go{font-size:28px;font-weight:300;color:#25a244;line-height:1}
-.opt-st{background:#fff7d6;border-color:#ffe48a} .opt-st .oi{background:${BRAND.yellow};color:#1d1b1c}
-.opt-wa{background:#e7f8ea;border-color:#b6e8bf;transition:transform .15s} .opt-wa .oi{background:#25D366}
-.opt-wa:active{transform:scale(.98)}
-.code{display:inline-block;margin-top:16px;padding:7px 14px;border:2px dashed #d9c2f5;border-radius:10px;font-size:13px;color:#6d6a6c;background:#faf5ff}
-.code b{font-size:15px;letter-spacing:.12em;color:${BRAND.purple};margin-left:4px}
-.ticket{position:relative;margin:18px auto 0;max-width:320px;padding:14px 18px 14px 22px;border-radius:14px;background:#fff;border:2px dashed #d3d1d3;text-align:left}
-.ticket:before{content:"";position:absolute;left:-2px;top:10px;bottom:10px;width:6px;border-radius:3px;background:linear-gradient(${BRAND.red},${BRAND.yellow},${BRAND.green},${BRAND.blue},${BRAND.purple})}
-.tk-name{font-weight:700;font-size:16px;margin-bottom:6px}
-.tk-row{display:flex;align-items:center;gap:8px;font-size:14px;color:#4a4749;margin-top:3px}
-.tk-row svg{width:17px;height:17px;display:block}
-.rdots{display:flex;gap:7px;justify-content:center}
-.rdots i{width:9px;height:9px;border-radius:50%;display:block}`;
+const MISTAKE_CSS = `.mistake{margin-top:16px!important}.mistake a{color:#1d1b1c;font-weight:700;white-space:nowrap}
+.wa{display:inline-block;margin-top:14px;padding:11px 22px;border-radius:999px;background:#25D366;color:#fff;font-weight:700;text-decoration:none;font-size:15px}
+.code{font-size:13px;color:#6d6a6c!important;margin-top:12px!important}
+.evbox{display:flex;flex-direction:column;gap:2px;background:#f4f3f4;border-radius:12px;padding:10px 14px;margin:14px 0 4px;font-size:14px;color:#4a4749}
+.evbox b{font-size:15px;color:#1d1b1c}`;
 
 function removedPage(id, byGuest, ev) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex"><meta name="theme-color" content="#fdf6e9">
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;0,800;1,500;1,600&display=swap" rel="stylesheet">
-<style>
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px 16px;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;overflow-x:hidden;
-  background:radial-gradient(circle at 12% 10%,#ffe9ee 0,transparent 38%),radial-gradient(circle at 90% 18%,#e3f0ff 0,transparent 40%),radial-gradient(circle at 85% 92%,#fff3c9 0,transparent 40%),radial-gradient(circle at 8% 88%,#f1e4ff 0,transparent 40%),#fbf8f4}
-.confetti{position:fixed;inset:0;pointer-events:none;z-index:0}
-.confetti i{position:absolute;border-radius:50%;opacity:.8;animation:float 7s ease-in-out infinite}
-.confetti i.s{border-radius:3px;transform:rotate(25deg)}
-@keyframes float{0%,100%{translate:0 0}50%{translate:0 -10px}}
-.card{position:relative;z-index:1;width:100%;max-width:430px;background:#fff;border-radius:28px;padding:22px 22px 24px;box-shadow:0 18px 50px rgba(80,40,40,.12)}
-.card > .rdots{margin:0 0 14px}
-.logo{width:84px;display:block;margin:0 auto}
-.pola{position:relative;width:132px;margin:18px auto 4px;padding:8px 8px 28px;background:#fff;border-radius:6px;box-shadow:0 10px 24px rgba(0,0,0,.14),0 0 0 1px rgba(0,0,0,.04);transform:rotate(-5deg);animation:drop .7s cubic-bezier(.2,1.4,.4,1) both}
-.pola .pic{height:112px;border-radius:3px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#ff8a9a,${BRAND.yellow} 35%,#7fd65a 55%,#5aaeff 75%,#cf7bff)}
-.pola .pic span{width:62px;height:62px;border-radius:50%;background:rgba(29,27,28,.22);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(2px)}
-.pola .cap{position:absolute;left:0;right:0;bottom:6px;font-style:italic;font-weight:600;font-size:13px;color:#4a4749;white-space:nowrap}
-.pola:after{content:"";position:absolute;top:-10px;left:50%;width:56px;height:20px;margin-left:-28px;background:rgba(255,201,0,.55);transform:rotate(3deg);border-radius:2px}
-@keyframes drop{from{transform:translateY(-24px) rotate(-14deg);opacity:0}}
-.eyebrow{display:inline-block;margin-top:14px;padding:5px 12px;border-radius:999px;background:#e7f8ea;color:#25803d;font-weight:700;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
-h1{font-size:25px;font-weight:800;line-height:1.2;margin:10px 0 0}
-h1 em{font-style:normal;background:linear-gradient(transparent 62%,#ffe27a 62%)}
-.sub{color:#5d5a5c;font-size:15px;margin:10px 0 0}
-.foot{margin-top:22px;padding-top:16px;border-top:2px dotted #eee}
-.foot p{margin:8px 0 0;font-size:13px;color:#8a8789}
-.foot .slogan{font-style:italic;font-weight:600;color:${BRAND.booth};font-size:14px}
-${MISTAKE_CSS}
-</style></head><body>${confetti()}
-<main class="card">${rainbowDots()}
-<img class="logo" src="/logo-day.png" alt="Cetak Cetak Photobooth">
-<div class="pola" aria-hidden="true"><div class="pic"><span>${GICON.check}</span></div><div class="cap">${byGuest ? "all gone ✓" : "removed"}</div></div>
-${
-  byGuest
-    ? `<div class="eyebrow">✓ Done</div><h1>We have removed the photo <em>based on your request</em></h1>`
-    : `<h1>This photo has been <em>removed</em></h1>`
-}
-${eventBox(ev)}
-<p class="sub">It's no longer in the event album.</p>
-${
-  byGuest
-    ? mistakeHelp(id, ev)
-    : `<div class="mistake"><h3>Questions?</h3><div class="opts"><a class="opt opt-wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener"><span class="oi">${GICON.chat}</span><span class="ot"><b>WhatsApp our admin</b><small>+60 11-5423 7298 · tap to send</small></span><span class="go">›</span></a></div><div class="code">Photo code <b>${photoCode(id)}</b></div></div>`
-}
-<div class="foot">${rainbowDots()}<p class="slogan">Ingat photobooth, ingat Cetak Cetak</p><p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div>
-</main></body></html>`;
+<title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
+.box{max-width:420px;background:#fff;border-radius:18px;padding:28px 24px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+h2{font-family:"Montserrat",sans-serif;font-size:24px;line-height:1.25;margin:0 0 6px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}${MISTAKE_CSS}</style></head><body>
+<div class="box"><img src="/logo-day.png" alt="Cetak Cetak Photobooth" style="width:92px;display:block;margin:0 auto 12px">${
+    byGuest
+      ? `<h2>We have removed the photo based on your request</h2>${eventBox(ev)}<p>It's no longer in the event album.</p>${mistakeHelp(id, ev)}`
+      : `<h2>This photo has been removed</h2>${eventBox(ev)}<p>It's no longer in the event album. Questions? WhatsApp our admin at <a href="${whatsappLink(id, ev)}" target="_blank" rel="noopener" style="color:#1d1b1c;font-weight:700;white-space:nowrap">+60 11-5423 7298</a>.</p><p class="code">Photo code: <b>${photoCode(id)}</b></p>`
+  }
+<p class="small">Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div></body></html>`;
 }
 
 app.get("/p/:id", (req, res) => {
