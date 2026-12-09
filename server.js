@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 51,
+    version: 52,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -273,12 +273,27 @@ const eventBox = (ev) =>
 // "Removed it by mistake?" – while the event is on: printing station or WhatsApp. After it ends: WhatsApp only.
 // Undo box: until = ISO time it's deleted forever (or "__UNTIL__", filled in by the page after the guest presses Request deletion).
 const undoBox = (id, until) => `<div class="ub" data-id="${id}" data-until="${until ? escapeHtml(String(until)) : ""}">
-<div class="ulive"><p class="help">Tap <b>Undo</b> to bring it back.<br>After 24 hours it's deleted forever.</p>
+<div class="ulive"><p class="help">Tap <b>Undo</b> to bring it back.<br>After 24 hours, it will be deleted forever.</p>
 <span class="udn"></span>
 <button class="undo" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg> Undo – bring my photo back</button>
 <p class="uerr" hidden></p></div>
-<p class="help ugone" hidden><b>This photo has been deleted forever.</b><br>We're sorry, it can't be brought back.</p></div>`;
-const UNDO_CSS = `
+<p class="help ugone" hidden><b>This photo has been deleted forever.</b><br>Sorry, it can no longer be restored.</p></div>`;
+// Animated hourglass for the countdown pills: sand runs down, then the glass flips over. Pure SVG + CSS (nothing to download).
+const HG_PATH = "M5 3h10c0 5-4.2 7-4.2 9s4.2 4 4.2 9H5c0-5 4.2-7 4.2-9S5 8 5 3z";
+const HOURGLASS = `<svg class="hg" viewBox="0 0 20 24" width="17" height="20" aria-hidden="true"><clipPath id="hgc"><path d="${HG_PATH}"/></clipPath><g clip-path="url(#hgc)"><rect class="st" x="4" y="3" width="12" height="9.2" fill="#e8a317"/><rect class="sb" x="4" y="12" width="12" height="9.2" fill="#e8a317"/><rect class="ss" x="9.4" y="11" width="1.2" height="10.5" fill="#e8a317"/></g><path d="${HG_PATH}" fill="rgba(255,255,255,.5)" fill-opacity="0" stroke="#7a5230" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 2.2h14M3 21.8h14" stroke="#5b3a1e" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+const HG_CSS = `
+.cdn,.ub .udn{display:flex!important;align-items:center;gap:7px}
+.hg{flex:none;display:block;overflow:visible;animation:hgflip 2.4s infinite;transform-origin:50% 50%}
+.hg .st,.hg .sb{transform-box:fill-box;transform-origin:50% 100%}
+.hg .st{animation:hgtop 2.4s linear infinite}
+.hg .sb{animation:hgbot 2.4s linear infinite}
+.hg .ss{animation:hgstream 2.4s linear infinite}
+@keyframes hgtop{0%{transform:scaleY(1)}75%,100%{transform:scaleY(0)}}
+@keyframes hgbot{0%{transform:scaleY(0)}75%,100%{transform:scaleY(1)}}
+@keyframes hgstream{0%,72%{opacity:1}74%,100%{opacity:0}}
+@keyframes hgflip{0%,78%{transform:rotate(0)}78%{animation-timing-function:cubic-bezier(.5,0,.3,1.25)}100%{transform:rotate(180deg)}}
+@media (prefers-reduced-motion:reduce){.hg,.hg *{animation:none!important}.hg .sb{transform:scaleY(.5)}.hg .st{transform:scaleY(.5)}}`;
+const UNDO_CSS = `${HG_CSS}
 .ub .udn{display:block;width:max-content;margin:12px auto 0;padding:8px 16px;border-radius:999px;background:#fff6d6;color:#1d1b1c;font-size:14px;font-weight:600}
 .ub .udn b{font-variant-numeric:tabular-nums;color:${BRAND.booth}}
 .undo{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:14px 0 0;padding:13px;border:0;border-radius:999px;background:#1d1b1c;color:#fff;font:700 15px "Montserrat",system-ui,sans-serif;cursor:pointer}
@@ -287,6 +302,7 @@ const UNDO_CSS = `
 .mk .need{margin-top:22px;padding-top:18px;border-top:1px solid #eee}`;
 const UNDO_JS = `<script>
 (function(){
+  var HG = ${JSON.stringify(HOURGLASS)};
   var p = function(n){ return (n < 10 ? '0' : '') + n; };
   function tick(){
     document.querySelectorAll('.ub').forEach(function(ub){
@@ -294,7 +310,8 @@ const UNDO_JS = `<script>
       var left = until - Date.now();
       if (left <= 0){ ub.querySelector('.ulive').hidden = true; ub.querySelector('.ugone').hidden = false; return; }
       var s = Math.floor(left / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
-      ub.querySelector('.udn').innerHTML = '⏳ Deleted forever in <b>' + (h ? h + 'h ' + p(m) + 'm ' + p(sec) + 's' : m ? m + 'm ' + p(sec) + 's' : sec + 's') + '</b>';
+      var u = ub.querySelector('.udn'); if (!u.firstChild) u.innerHTML = HG + '<span class="t"></span>';
+      u.lastChild.innerHTML = 'Deleted forever in <b>' + (h ? h + 'h ' + p(m) + 'm ' + p(sec) + 's' : m ? m + 'm ' + p(sec) + 's' : sec + 's') + '</b>';
     });
   }
   tick(); setInterval(tick, 1000);
@@ -313,7 +330,7 @@ const UNDO_JS = `<script>
 </script>`;
 const mistakeHelp = (id, ev, until) => {
   // Both texts are on the page; the countdown script swaps to "ended" when the time runs out.
-  const ended = ev ? `<span class="ended"><b>The event has ended</b> (${escapeHtml(ev.endTime)}).<br>Please WhatsApp our Admin.</span>` : "";
+  const ended = ev ? `<span class="ended"><b>The event ended at ${escapeHtml(ev.endTime)}.</b><br>Please WhatsApp our Admin.</span>` : "";
   const how = ev
     ? `<span class="live"${ev.open ? "" : " hidden"}>Our crew at the printing station can help until <b>${escapeHtml(ev.endTime)}</b>.
 <span class="cdn" data-end="${ev.endMs}"></span>Or WhatsApp our Admin.</span>${ev.open ? ended.replace('class="ended"', 'class="ended" hidden') : ended}`
@@ -342,12 +359,14 @@ const MISTAKE_CSS = `
 [hidden]{display:none!important}${UNDO_CSS}`;
 // Ticks every second: "Closes in 1h 23m 45s". When it reaches 0, shows "The event has ended".
 const COUNTDOWN_JS = `<script>
+var HG = ${JSON.stringify(HOURGLASS)};
 setInterval(function tick(){
   document.querySelectorAll('.cdn').forEach(function(el){
     var left = +el.dataset.end - Date.now(), help = el.closest('.help');
     if (left <= 0){ var l = help.querySelector('.live'), e = help.querySelector('.ended'); if (l) l.hidden = true; if (e) e.hidden = false; return; }
     var s = Math.floor(left / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60, p = function(n){ return (n < 10 ? '0' : '') + n; };
-    el.innerHTML = '⏳ Closes in <b>' + (h >= 24 ? Math.floor(h / 24) + 'd ' + (h % 24) + 'h ' + p(m) + 'm' : h ? h + 'h ' + p(m) + 'm ' + p(sec) + 's' : m ? m + 'm ' + p(sec) + 's' : sec + 's') + '</b>';
+    if (!el.firstChild) el.innerHTML = HG + '<span class="t"></span>';
+    el.lastChild.innerHTML = 'Closes in <b>' + (h >= 24 ? Math.floor(h / 24) + 'd ' + (h % 24) + 'h ' + p(m) + 'm' : h ? h + 'h ' + p(m) + 'm ' + p(sec) + 's' : m ? m + 'm ' + p(sec) + 's' : sec + 's') + '</b>';
   });
   return tick;
 }(), 1000);
@@ -384,7 +403,7 @@ ${MISTAKE_CSS}
 </style></head><body><main class="card">
 <img class="logo" src="/logo-day.png" alt="Cetak Cetak Photobooth">
 ${gone ? "<div style=\"height:18px\"></div>" : `<div class="ok">${GICON.check}</div>`}
-<h1>${gone ? "This photo is no longer available" : byGuest ? "We have removed the photo based on your request" : "This photo has been removed"}</h1>
+<h1>${gone ? "This photo is no longer available" : byGuest ? "We've removed your photo, as you requested" : "This photo has been removed"}</h1>
 <p class="sub">${gone ? "It may have been deleted forever after a deletion request." : "It's no longer in the event album."}</p>
 ${eventBox(ev)}
 ${
@@ -487,7 +506,7 @@ document.getElementById('yes').onclick = async () => {
     if (!r.ok) throw new Error();
     const d = await r.json().catch(() => ({}));
     ask.classList.remove('on');
-    document.getElementById('privacy').innerHTML = ${JSON.stringify(`<h3>Photo removed ✓</h3><p class="done">We have removed the photo based on your request.</p>${mistakeHelp(id, photoEv, "__UNTIL__")}`).replace(/</g, "\\u003c")}.replace('__UNTIL__', d.until || new Date(Date.now() + 864e5).toISOString());
+    document.getElementById('privacy').innerHTML = ${JSON.stringify(`<h3>Photo removed ✓</h3><p class="done">We've removed your photo, as you requested.</p>${mistakeHelp(id, photoEv, "__UNTIL__")}`).replace(/</g, "\\u003c")}.replace('__UNTIL__', d.until || new Date(Date.now() + 864e5).toISOString());
     document.querySelectorAll('a.btn.line').forEach(a => a.remove()); // album link
   }catch(e){ yes.disabled = false; yes.textContent = 'Try again'; }
 };

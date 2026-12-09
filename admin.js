@@ -1737,7 +1737,7 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     const meta = id ? archivedMeta(id) : {};
     if (!id || !fs.existsSync(path.join(DELETED_DIR, `${id}.jpg`))) return res.status(410).json({ error: "This photo has been deleted forever." });
     if (meta.archivedReason !== "guest") return res.status(403).json({ error: "Please WhatsApp our Admin to bring this photo back." });
-    if (!meta.foreverAt || new Date(meta.foreverAt) <= Date.now()) return res.status(410).json({ error: "The 24 hours to undo have passed." });
+    if (!meta.foreverAt || new Date(meta.foreverAt) <= Date.now()) return res.status(410).json({ error: "The 24-hour undo period has passed." });
     restorePhoto(id);
     console.log(`[archive] photo ${id} brought back by the guest (undo)`);
     res.json({ ok: true });
