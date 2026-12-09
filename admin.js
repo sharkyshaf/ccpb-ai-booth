@@ -12,7 +12,7 @@ import {
   PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
   loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
-  newEventCode, cleanCode, CODE_RE, RESERVED_CODES,
+  newEventCode, cleanCode, CODE_RE, RESERVED_CODES, DEFAULT_BOOTH, cleanBooth,
 } from "./store.js";
 
 const TIME_ZONE = "Asia/Kuala_Lumpur";
@@ -684,9 +684,58 @@ fill(saved);
 </script>`;
 }
 
+// ---------- Booth settings (countdowns, review time, mirror). Used on each event page and the Start screen tab ----------
+const BOOTH_CSS = `
+.bsrow{display:grid;grid-template-columns:1fr auto;gap:4px 16px;align-items:center;margin:0 0 18px}
+.bsrow .lbl{grid-column:1/-1;font-weight:700;font-size:14px}
+.bsrow .lbl small{font-weight:400;color:var(--muted)}
+.bsrow input[type=range]{width:100%;accent-color:var(--ink);height:28px}
+.bsnum{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.bsnum input{width:64px;padding:8px;text-align:center;border:1.5px solid var(--line);border-radius:10px;font:600 15px "Montserrat",sans-serif;color:var(--ink)}
+.bsflip{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 4px;border-top:1px solid var(--line)}
+.bsflip b{display:block;font-size:14px} .bsflip small{color:var(--muted);font-size:13px}
+.toggle{position:relative;display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;font-size:13px;margin:0}
+.toggle input{position:absolute;opacity:0;width:0;height:0}
+.toggle .tr{width:46px;height:26px;border-radius:999px;background:#c9c7c9;position:relative;transition:background .15s}
+.toggle .tr:after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .15s}
+.toggle input:checked + .tr{background:var(--ink)} .toggle input:checked + .tr:after{transform:translateX(20px)}
+.toggle input:focus-visible + .tr{outline:2px solid var(--gold);outline-offset:2px}`;
+function boothSettingsBlock(b, saveUrl) {
+  b = cleanBooth({ ...DEFAULT_BOOTH, ...b });
+  const row = (key, label, hint, min, max) => `<div class="bsrow"><div class="lbl">${label} <small>– ${hint}</small></div>
+<input type="range" id="bs-${key}-r" min="${min}" max="${max}" step="1" value="${b[key]}"><span class="bsnum"><input type="number" id="bs-${key}" min="${min}" max="${max}" value="${b[key]}"> sec</span></div>`;
+  return `${row("countFirst", "Countdown before photo 1", "the 3-2-1 before the guest's first shot", 1, 10)}
+${row("countOther", "Countdown before other photos", "after the guest presses Retake / Try again", 1, 10)}
+${row("review", "Photo review time", "guest sees their shot (with a Retake button) before it goes to the AI · 0 = no review", 0, 10)}
+<div class="bsflip"><div><b>Mirror the photo</b><small>On: saved photo looks like the screen (like a mirror). Off: true left/right – words on clothes, banners and backdrops read correctly.</small></div>
+<label class="toggle"><input type="checkbox" id="bs-mirror" ${b.mirror ? "checked" : ""}><span class="tr"></span><span id="bs-mirror-t">${b.mirror ? "ON" : "OFF"}</span></label></div>
+<div class="actions" style="display:flex;gap:12px;align-items:center;margin-top:16px"><button class="btn" id="bs-save" type="button">Save booth settings</button><span class="msg" id="bs-msg"></span></div>
+<script>
+(function(){
+const $ = (id) => document.getElementById('bs-' + id);
+['countFirst','countOther','review'].forEach(k => {
+  const r = $(k + '-r'), n = $(k);
+  r.oninput = () => { n.value = r.value; };
+  n.oninput = () => { if (n.value !== '') r.value = n.value; };
+});
+$('mirror').onchange = () => { $('mirror-t').textContent = $('mirror').checked ? 'ON' : 'OFF'; };
+$('save').onclick = async () => {
+  $('save').disabled = true;
+  try{ await send(${jsonForScript(saveUrl)}, { countFirst: +$('countFirst').value, countOther: +$('countOther').value, review: +$('review').value, mirror: $('mirror').checked }, $('msg')); }
+  catch(e){} finally{ $('save').disabled = false; }
+};
+})();
+</script>`;
+}
+
 // ---------- Start screen tab (the cover when no event is on) ----------
-function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "" }) {
-  return page(heading, active, `<style>${COVER_CSS}</style>${pageHead(heading, intro, "", back)}<div class="panel">${coverEditor(c, saveUrl)}</div>`);
+function coverPage(c, { heading, intro, saveUrl, active = "cover", back = "", booth = null }) {
+  return page(
+    heading,
+    active,
+    `<style>${COVER_CSS}${BOOTH_CSS}</style>${pageHead(heading, intro, "", back)}<div class="panel">${coverEditor(c, saveUrl)}</div>
+${booth ? `<div class="panel" style="margin-top:20px;max-width:760px"><h2 style="margin-bottom:4px">Booth settings</h2><p class="muted" style="margin:0 0 18px">For the main address (no event). Each event has its own on its event page.</p>${boothSettingsBlock(booth.values, booth.saveUrl)}</div>` : ""}`
+  );
 }
 
 // ---------- Looks tab ----------
@@ -858,7 +907,7 @@ async function eventPage(e, base) {
   return page(
     e.name,
     "events",
-    `<style>${EVENT_FORM_CSS}${COVER_CSS}
+    `<style>${EVENT_FORM_CSS}${COVER_CSS}${BOOTH_CSS}
 .evhead{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:0 0 4px}
 .cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start;margin-top:18px}
 @media (max-width:860px){.cols{grid-template-columns:1fr}}
@@ -900,7 +949,10 @@ ${e.albumOn ? `<div class="linkbox"><input type="text" id="albumUrl" readonly va
 <div class="panel" id="startscreen" style="margin-top:20px"><h2><span class="step">4</span>Start screen</h2>
 <p class="muted" style="margin:0 0 14px">What guests see on the booth during this event. Changes show from the next guest.</p>
 ${coverEditor({ ...DEFAULT_COVER, ...(e.cover || {}) }, `/admin/api/events/${e.id}/cover`)}</div>
-<div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">5</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
+<div class="panel" id="boothsettings" style="margin-top:20px"><h2><span class="step">5</span>Booth settings</h2>
+<p class="muted" style="margin:0 0 18px">Countdowns, photo review and mirroring for this event's booth.</p>
+<div style="max-width:760px">${boothSettingsBlock({ ...(loadSettings().booth || {}), ...(e.booth || {}) }, `/admin/api/events/${e.id}/booth-settings`)}</div></div>
+<div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">6</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
 ${photos.length ? `<div class="right"><a class="btn" href="/admin/events/${e.id}/zip">${ICON.download} Download all</a></div>` : ""}</div>
 ${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
 ${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
@@ -1064,8 +1116,9 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     res.send(
       coverPage(loadSettings().cover, {
         heading: "Start screen",
-        intro: "What the booth shows when <b>no event is on</b>. Each event can have its own start screen (Events → open the event → Edit start screen). Changes show from the next guest.",
+        intro: "What the booth shows when <b>no event is on</b>. Each event can have its own start screen (Events → open the event → Start screen). Changes show from the next guest.",
         saveUrl: "/admin/api/cover",
+        booth: { values: loadSettings().booth || {}, saveUrl: "/admin/api/booth-settings" },
       })
     )
   );
@@ -1231,6 +1284,16 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
       console.log(`[admin] start-screen video uploaded: ${name} (${Math.round(size / 1e5) / 10} MB)`);
       res.json({ ok: true, file: name, url: `/cover/${name}` });
     });
+  });
+
+  // Booth settings: per event, and the default for the main address
+  app.post("/admin/api/events/:id/booth-settings", sameSiteJson, (req, res) => {
+    const booth = cleanBooth(req.body || {});
+    if (updateEvent(req.params.id, res, (e) => (e.booth = booth))) res.json({ ok: true, message: "Saved ✓ – the booth uses it from the next guest." });
+  });
+  app.post("/admin/api/booth-settings", sameSiteJson, (req, res) => {
+    saveSettings({ ...loadSettings(), booth: cleanBooth(req.body || {}) });
+    res.json({ ok: true, message: "Saved ✓ – the booth uses it from the next guest." });
   });
 
   // Put photos from the event day that aren't in any event into this event

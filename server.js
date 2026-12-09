@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, loadVisibleThemes, loadEvents, boothEvent, boothCover, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, loadVisibleThemes, loadEvents, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,7 +64,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 30,
+    version: 31,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -140,6 +140,7 @@ app.get("/api/themes", (req, res) => {
     cover: { ...coverText, imageUrl: image ? `/cover/${image}` : null, videoUrl: coverText.video ? `/cover/${coverText.video}` : null },
     event: ev ? { name: ev.name, code: ev.code, fixed: !!(code && ev.code === cleanCode(code)) } : null,
     codeNotFound: !!code && !eventByCode(code),
+    booth: boothSettings(code), // countdowns, review time, mirror
     demoMode: DEMO_MODE,
     locked: !boothUnlocked(req),
   });

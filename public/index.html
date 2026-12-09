@@ -42,6 +42,9 @@
   .spinner{width:16vw;height:16vw;border:1.2vw solid var(--line);border-top-color:var(--gold);border-radius:50%;animation:spin 1.1s linear infinite;margin-bottom:5vh}
   @keyframes spin{to{transform:rotate(360deg)}}
   #loadMsg{font-family:"Montserrat",sans-serif;font-size:5.5vw}
+  #review{width:70vw;aspect-ratio:2/3;max-height:58vh;object-fit:cover;border-radius:24px;box-shadow:0 14px 40px rgba(0,0,0,.18);background:#fff}
+  #reviewBar{width:40vw;height:8px;border-radius:4px;background:rgba(0,0,0,.1);overflow:hidden;margin-top:3vh}
+  #reviewBar i{display:block;height:100%;width:0;background:var(--ink)}
   #result{width:70vw;aspect-ratio:2/3;max-height:58vh;object-fit:cover;border-radius:24px;box-shadow:0 14px 40px rgba(0,0,0,.18);background:#fff}
   .qrbox{display:flex;align-items:center;gap:4vw;margin-top:3vh;background:var(--card);border-radius:24px;padding:2vh 4vw}
   .qrbox img{width:19vw;height:19vw}
@@ -129,6 +132,17 @@ Studio</h1>
   <button class="btn" id="shootBtn" onclick="countdown()">Take photo</button>
 </section>
 
+<!-- 4b. Review the shot before it goes to the AI (skipped when review time = 0) -->
+<section class="screen" id="s-review">
+  <h2>Looking good?</h2>
+  <img id="review" alt="Your photo">
+  <div id="reviewBar"><i></i></div>
+  <div class="row">
+    <button class="btn ghost" onclick="retake()">Retake</button>
+    <button class="btn" onclick="useShot()">Use this photo</button>
+  </div>
+</section>
+
 <!-- 5. Loading -->
 <section class="screen" id="s-loading">
   <div class="spinner"></div>
@@ -159,7 +173,9 @@ Studio</h1>
 <button id="fs" onclick="toggleFS()" title="Fullscreen">⛶</button>
 
 <script>
-const state = { themes: [], theme: null, people: 1, stream: null, lastPhoto: null };
+const state = { themes: [], theme: null, people: 1, stream: null, lastPhoto: null, shots: 0,
+  booth: { countFirst: 3, countOther: 3, review: 3, mirror: true } }; // booth = this event's settings from the dashboard
+let reviewTimer = null;
 let idleTimer = null, loadTimer = null;
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -171,6 +187,7 @@ const EVENT_CODE = (/^\/([A-Za-z0-9]{3,12})\/?$/.exec(location.pathname) || [])[
 async function loadBooth(){
   const r = await fetch('/api/themes' + (EVENT_CODE ? '?event=' + encodeURIComponent(EVENT_CODE) : ''), { cache: 'no-store' }); const d = await r.json();
   state.themes = d.themes;
+  if (d.booth) state.booth = d.booth;
   document.getElementById('demo').style.display = d.demoMode ? 'block' : 'none';
   document.getElementById('themeList').innerHTML = d.themes.map(t =>
     `<div class="theme" onclick="pickTheme('${esc(t.id)}')"><b>${esc(t.name)}</b><span>${esc(t.subtitle)}</span></div>`).join('');
@@ -230,7 +247,7 @@ function pickTheme(id){
   go('s-people');
 }
 
-async function pickPeople(n){ state.people = n; await startCam(); }
+async function pickPeople(n){ state.people = n; state.shots = 0; await startCam(); }
 
 async function startCam(){
   go('s-camera');
@@ -245,7 +262,8 @@ function stopCam(){ if(state.stream){ state.stream.getTracks().forEach(t=>t.stop
 
 function countdown(){
   const btn = document.getElementById('shootBtn'); btn.disabled = true;
-  const el = document.getElementById('count'); let n = 3; el.textContent = n;
+  // first shot of this guest uses "Countdown before photo 1", retakes use "Countdown before other photos"
+  const el = document.getElementById('count'); let n = state.shots === 0 ? state.booth.countFirst : state.booth.countOther; el.textContent = n;
   const t = setInterval(() => {
     n--; if (n > 0) { el.textContent = n; return; }
     clearInterval(t); el.textContent = ''; capture();
@@ -261,11 +279,24 @@ function capture(){
   const sx = (vw - cw)/2, sy = (vh - ch)/2;
   const outH = Math.min(1024, ch), outW = Math.round(outH * 2/3);
   const c = document.createElement('canvas'); c.width = outW; c.height = outH;
-  const ctx = c.getContext('2d'); ctx.translate(outW,0); ctx.scale(-1,1); // keep mirror, same as preview
+  const ctx = c.getContext('2d');
+  if (state.booth.mirror){ ctx.translate(outW,0); ctx.scale(-1,1); } // mirrored like the screen (dashboard setting)
   ctx.drawImage(v, sx, sy, cw, ch, 0, 0, outW, outH);
   state.lastPhoto = c.toDataURL('image/jpeg', 0.9);
-  generate();
+  state.shots++;
+  if (state.booth.review > 0) showReview(); else generate();
 }
+
+// Show the shot for a few seconds, then send it to the AI by itself (unless the guest presses Retake).
+function showReview(){
+  document.getElementById('review').src = state.lastPhoto;
+  go('s-review');
+  const bar = document.getElementById('reviewBar').firstElementChild, ms = state.booth.review * 1000;
+  bar.style.transition = 'none'; bar.style.width = '0';
+  requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.transition = 'width ' + ms + 'ms linear'; bar.style.width = '100%'; }));
+  clearTimeout(reviewTimer); reviewTimer = setTimeout(useShot, ms);
+}
+function useShot(){ clearTimeout(reviewTimer); if (document.getElementById('s-review').classList.contains('active')) generate(); }
 
 const loadingLines = ['Creating your portrait…','Choosing the perfect outfit…','Setting up the lights…','Adding the final touches…','Almost there…'];
 async function generate(){
@@ -291,8 +322,8 @@ async function generate(){
   finally{ clearInterval(loadTimer); }
 }
 
-function retake(){ startCam(); }
-function finish(){ stopCam(); state.theme = null; go('s-start'); loadBooth().catch(() => {}); }
+function retake(){ clearTimeout(reviewTimer); startCam(); }
+function finish(){ clearTimeout(reviewTimer); stopCam(); state.theme = null; go('s-start'); loadBooth().catch(() => {}); }
 function showError(m){ stopCam(); document.getElementById('errMsg').textContent = m; go('s-error'); }
 
 // Return to start screen if nobody touches the booth for a while

@@ -139,6 +139,27 @@ export function boothEvent(now = Date.now(), code = "") {
   return live[0] || null;
 }
 
+// Booth timing + flip. Each event can have its own; the main address uses settings.booth.
+export const DEFAULT_BOOTH = {
+  countFirst: 3, // seconds of countdown before the first photo
+  countOther: 3, // countdown after Retake / Try again
+  review: 3, // seconds the guest sees their photo before it goes to the AI (0 = no review)
+  mirror: true, // save the photo mirrored, like the screen (false = true left/right, text reads correctly)
+};
+const clampInt = (v, min, max, dflt) => (Number.isFinite(+v) ? Math.min(max, Math.max(min, Math.round(+v))) : dflt);
+export function cleanBooth(b = {}) {
+  return {
+    countFirst: clampInt(b.countFirst, 1, 10, DEFAULT_BOOTH.countFirst),
+    countOther: clampInt(b.countOther, 1, 10, DEFAULT_BOOTH.countOther),
+    review: clampInt(b.review, 0, 10, DEFAULT_BOOTH.review),
+    mirror: b.mirror === undefined ? DEFAULT_BOOTH.mirror : !!b.mirror,
+  };
+}
+export function boothSettings(code = "") {
+  const ev = boothEvent(Date.now(), code);
+  return cleanBooth({ ...DEFAULT_BOOTH, ...(loadSettings().booth || {}), ...((ev && ev.booth) || {}) });
+}
+
 // The cover the booth should show right now.
 export function boothCover(code = "") {
   const ev = boothEvent(Date.now(), code);
