@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 40,
+    version: 41,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -243,7 +243,7 @@ const GICON = {
   clock: gIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`),
   pin: gIcon(`<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>`),
   chat: gIcon(`<path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.2z"/>`, 20),
-  check: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
 };
 const rainbowDots = () =>
   `<div class="rd" aria-hidden="true">${[BRAND.red, BRAND.red, BRAND.yellow, BRAND.yellow, BRAND.green, BRAND.green, BRAND.blue, BRAND.blue, BRAND.purple, BRAND.purple].map((c) => `<i style="background:${c}"></i>`).join("")}</div>`;
@@ -259,20 +259,23 @@ const eventBox = (ev) =>
 // "Removed it by mistake?" – while the event is on: printing station or WhatsApp. After it ends: WhatsApp only.
 const mistakeHelp = (id, ev) => {
   // Both texts are on the page; the countdown script swaps to "ended" when the time runs out.
-  const ended = ev ? `<span class="ended"><b>The event has ended</b> (at ${escapeHtml(ev.endTime)}).<br>You can still WhatsApp our admin at ${phoneB}.</span>` : "";
+  const ended = ev ? `<span class="ended"><b>The event has ended</b> (${escapeHtml(ev.endTime)}).<br>Please WhatsApp our Admin.</span>` : "";
   const how = ev
-    ? `<span class="live"${ev.open ? "" : " hidden"}>Visit our printing station now – our on-site crew can help, as long as the booth is still operating (until <b>${escapeHtml(ev.endTime)}</b>).
-<span class="cdn" data-end="${ev.endMs}"></span>Or WhatsApp our admin at ${phoneB}.</span>${ev.open ? ended.replace('class="ended"', 'class="ended" hidden') : ended}`
-    : `WhatsApp our admin at ${phoneB}, or visit our printing station if the booth is still running at your event.`;
+    ? `<span class="live"${ev.open ? "" : " hidden"}>Our crew at the printing station can help until <b>${escapeHtml(ev.endTime)}</b>.
+<span class="cdn" data-end="${ev.endMs}"></span>Or WhatsApp our Admin.</span>${ev.open ? ended.replace('class="ended"', 'class="ended" hidden') : ended}`
+    : `Please WhatsApp our Admin, or visit our printing station if the booth is still running.`;
   return `<div class="mk"><h3>Removed it by mistake?</h3><p class="help">${how}</p>
-<a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our admin</a>
-<div class="code">Photo code <b>${photoCode(id)}</b></div></div>`;
+<a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our Admin</a>
+<div class="code">${phoneB.replace('<b ', '<span ').replace('</b>', '</span>')} · Photo code <b>${photoCode(id)}</b></div></div>`;
 };
 const MISTAKE_CSS = `
 .mk h3{font-size:15px;font-weight:700;margin:20px 0 6px;color:#1d1b1c}
 .mk .help{font-size:14px;color:#4a4749;line-height:1.55;margin:0}
 .mk .help b{color:#1d1b1c}
 .wa{display:flex;align-items:center;justify-content:center;gap:8px;margin:16px 0 0;padding:13px;border-radius:999px;background:#25D366;color:#fff!important;font-weight:700;text-decoration:none;font-size:15px}
+.wa{animation:breathe 2.6s ease-in-out infinite;will-change:transform}
+@keyframes breathe{0%,100%{transform:scale(1);box-shadow:0 4px 12px rgba(37,211,102,.25)}50%{transform:scale(1.035);box-shadow:0 8px 26px rgba(37,211,102,.5)}}
+@media (prefers-reduced-motion:reduce){.wa{animation:none}}
 .code{margin-top:14px;font-size:13px;color:#8a8789}.code b{color:#1d1b1c;letter-spacing:.08em}
 .ev{margin:20px 0 0;padding:16px 0;border-top:1px solid #eee;border-bottom:1px solid #eee}
 .ev b{display:block;font-size:16px;margin-bottom:8px;color:#1d1b1c}
@@ -306,6 +309,11 @@ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:c
 .card:before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:linear-gradient(90deg,${BRAND.red},${BRAND.yellow},${BRAND.green},${BRAND.blue},${BRAND.purple})}
 .logo{width:84px;display:block;margin:0 auto}
 .ok{width:46px;height:46px;border-radius:50%;background:${BRAND.green};color:#fff;display:flex;align-items:center;justify-content:center;margin:20px auto 12px}
+.ok{animation:pop .4s cubic-bezier(.34,1.56,.64,1) both}
+.ok path{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .32s cubic-bezier(.65,0,.35,1) .22s forwards}
+@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}
+@keyframes draw{to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.ok,.ok path{animation:none;stroke-dashoffset:0}}
 h1{font-size:22px;font-weight:700;line-height:1.3;margin:0}
 .sub{color:#6d6a6c;font-size:14px;margin:8px 0 0}
 .foot{margin-top:22px}.foot p{font-size:12px;color:#8a8789;margin:10px 0 0}
@@ -319,7 +327,7 @@ ${eventBox(ev)}
 ${
   byGuest
     ? mistakeHelp(id, ev)
-    : `<div class="mk"><h3>Questions?</h3><p class="help">WhatsApp our admin at ${phoneB}.</p><a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our admin</a><div class="code">Photo code <b>${photoCode(id)}</b></div></div>`
+    : `<div class="mk"><h3>Questions?</h3><p class="help">Please WhatsApp our Admin.</p><a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our Admin</a><div class="code"><span style="white-space:nowrap">+60 11-5423 7298</span> · Photo code <b>${photoCode(id)}</b></div></div>`
 }
 <div class="foot">${rainbowDots()}<p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div>
 </main>${COUNTDOWN_JS}</body></html>`;
