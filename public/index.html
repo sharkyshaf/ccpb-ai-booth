@@ -66,6 +66,9 @@
   /* Logo: colour (Day) on light covers, white (Night) on dark covers */
   #s-start .logo{position:absolute;z-index:1;top:5vh;left:0;right:0;margin:0 auto;width:30vw;max-width:420px;pointer-events:none;animation:rise .9s ease both}
   #s-start.dark .logo.night,#s-start.light .logo.day{display:none}
+  #s-start .logo.client{height:14vh;object-fit:contain}
+  /* Logo choice per event: ours / client's / none. Hidden until the event's settings load, so a white-label event never flashes our logo. */
+  #s-start:not([data-logo=ours]) .logo.day,#s-start:not([data-logo=ours]) .logo.night,#s-start:not([data-logo=client]) .logo.client{display:none}
   #s-start.light{color:#fff} #s-start.light .eyebrow,#s-start.light .tagline{color:rgba(255,255,255,.85)}
   #s-start.light .btn{background:#fff;color:var(--ink)}
   #s-start .btn{animation:breathe 2.8s ease-in-out infinite}
@@ -99,7 +102,7 @@
 <!-- 1. Start -->
 <section class="screen active dark" id="s-start" onclick="go('s-theme')">
   <video class="bgvid" id="bgvid" muted loop playsinline autoplay preload="auto" disablepictureinpicture></video>
-  <img class="logo day" src="/logo-day.png" alt="Cetak Cetak Photobooth"><img class="logo night" src="/logo-night.png" alt="Cetak Cetak Photobooth">
+  <img class="logo day" src="/logo-day.png" alt="Cetak Cetak Photobooth"><img class="logo night" src="/logo-night.png" alt="Cetak Cetak Photobooth"><img class="logo client" id="clientLogo" alt="">
   <div class="shade"></div>
   <div class="cover-txt">
     <div class="eyebrow" id="coverTop">Cetak Cetak Photobooth</div>
@@ -215,6 +218,9 @@ function applyCover(c){
   document.getElementById('coverTag').textContent = c.tagline || '';
   document.getElementById('coverBtn').textContent = c.buttonText || 'Tap to start';
   s.classList.toggle('light', c.textStyle === 'light'); s.classList.toggle('dark', c.textStyle !== 'light');
+  const cl = document.getElementById('clientLogo');
+  if (c.logo === 'client' && c.logoUrl){ if (cl.getAttribute('src') !== c.logoUrl) cl.src = c.logoUrl; s.dataset.logo = 'client'; }
+  else s.dataset.logo = c.logo === 'none' ? 'none' : 'ours';
   if (c.imageUrl !== coverUrl){
     coverUrl = c.imageUrl;
     if (!coverUrl){ s.style.backgroundImage = ''; s.classList.toggle('has-img', !!videoUrl); return; }

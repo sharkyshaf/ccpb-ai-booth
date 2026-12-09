@@ -602,6 +602,9 @@ const COVER_CSS = `
 .preview.light.has-img .shade{background:linear-gradient(to bottom,rgba(20,18,19,.55) 0%,rgba(20,18,19,0) 22%),linear-gradient(to top,rgba(20,18,19,.72) 0%,rgba(20,18,19,.35) 40%,rgba(20,18,19,0) 70%)}
 .preview .logo{position:absolute;z-index:1;top:5%;left:50%;transform:translateX(-50%);width:32%}
 .preview.dark .logo.night,.preview.light .logo.day{display:none}
+.preview .logo.client{width:32%;height:13%;object-fit:contain}
+.preview .logo.client:not([src]){display:none}
+.preview[data-logo=none] .logo,.preview[data-logo=client] .logo.day,.preview[data-logo=client] .logo.night,.preview[data-logo=ours] .logo.client{display:none!important}
 .radio{display:flex;gap:16px;flex-wrap:wrap;font-size:15px}
 .radio label{display:flex;gap:6px;align-items:center;font-weight:500;margin:0}
 .cvfile{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -612,7 +615,7 @@ function coverEditor(c, saveUrl) {
   const vidUrl = c.video ? `/cover/${c.video}` : "";
   return `<div class="cvcols">
 <div><div id="cv-pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl || vidUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
-<video id="cv-vid" muted loop playsinline autoplay ${vidUrl ? `src="${vidUrl}"` : ""}></video><div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><div class="txt"><div class="eb" id="cv-pvTop"></div><div class="ti" id="cv-pvTitle"></div><div class="tg" id="cv-pvTag"></div><div class="bt" id="cv-pvBtn"></div></div></div>
+<video id="cv-vid" muted loop playsinline autoplay ${vidUrl ? `src="${vidUrl}"` : ""}></video><div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><img class="logo client" id="cv-clogo" alt="" ${c.logoFile ? `src="/cover/${c.logoFile}"` : ""}><div class="txt"><div class="eb" id="cv-pvTop"></div><div class="ti" id="cv-pvTitle"></div><div class="tg" id="cv-pvTag"></div><div class="bt" id="cv-pvBtn"></div></div></div>
 <p class="muted" style="text-align:center">Preview (the Roam screen)</p></div>
 <div>
 <label>Background photo <small>– portrait works best, e.g. 1080×1920 or bigger</small></label>
@@ -621,6 +624,12 @@ function coverEditor(c, saveUrl) {
 <div class="cvfile"><input type="file" id="cv-vfile" accept="video/mp4,video/webm"><button class="btn ghost sm" id="cv-vremove" type="button" ${vidUrl ? "" : "hidden"}>Remove video</button></div>
 <div class="cvbar" id="cv-vbar"><i></i></div>
 <p class="cvhint">Best: portrait 1080×1920, 10–30 seconds, under ${VIDEO_MAX_MB} MB. If there's a video, it plays instead of the photo (the photo shows while the video loads).</p>
+<label>Logo at the top <small>– for white-label events, use the client's logo or none</small></label>
+<div class="radio"><label><input type="radio" name="cv-logo" value="ours"> Cetak Cetak Photobooth</label>
+<label><input type="radio" name="cv-logo" value="client"> Client's logo</label>
+<label><input type="radio" name="cv-logo" value="none"> No logo</label></div>
+<div class="cvfile" id="cv-lrow" style="margin-top:10px" hidden><input type="file" id="cv-lfile" accept="image/png,image/jpeg,image/webp"><span class="cvhint" style="margin:0">PNG with a see-through background looks best</span></div>
+<p class="cvhint" id="cv-wl" style="color:#b54708;font-weight:600" hidden>⚠ The text below still says "Cetak Cetak". For a white-label event, change it to the client's wording.</p>
 <label for="cv-topLine">Small line at the top <small>– e.g. client or event name</small></label><input type="text" id="cv-topLine" maxlength="60">
 <label for="cv-title">Big title <small>– press Enter for a second line</small></label><textarea id="cv-title" maxlength="80" style="min-height:70px"></textarea>
 <label for="cv-tagline">Tagline <small>– e.g. "Aiman &amp; Sofea · 12.12.2026"</small></label><input type="text" id="cv-tagline" maxlength="100">
@@ -634,16 +643,33 @@ function coverEditor(c, saveUrl) {
 (function(){
 const saved = ${jsonForScript(c)}, defaults = ${jsonForScript(DEFAULT_COVER)};
 const $ = (id) => document.getElementById('cv-' + id), pv = $('pv');
-let newImage = null, removeImage = false, newVideo = null, removeVideo = false, uploading = false;
+let newImage = null, removeImage = false, newVideo = null, removeVideo = false, uploading = false, newLogo = null;
 const vid = $('vid');
 function fill(c){ $('topLine').value = c.topLine; $('title').value = c.title; $('tagline').value = c.tagline; $('buttonText').value = c.buttonText;
-  document.querySelector('input[name=cv-ts][value=' + (c.textStyle === 'light' ? 'light' : 'dark') + ']').checked = true; draw(); }
+  document.querySelector('input[name=cv-ts][value=' + (c.textStyle === 'light' ? 'light' : 'dark') + ']').checked = true;
+  document.querySelector('input[name=cv-logo][value=' + (['client', 'none'].includes(c.logo) ? c.logo : 'ours') + ']').checked = true; draw(); }
+function logoMode(){ return document.querySelector('input[name=cv-logo]:checked').value; }
 function style(){ return document.querySelector('input[name=cv-ts]:checked').value; }
 function draw(){
   $('pvTop').textContent = $('topLine').value; $('pvTitle').textContent = $('title').value;
   $('pvTag').textContent = $('tagline').value; $('pvBtn').textContent = $('buttonText').value || 'Tap to start';
   pv.classList.toggle('dark', style() === 'dark'); pv.classList.toggle('light', style() === 'light');
+  pv.dataset.logo = logoMode(); $('lrow').hidden = logoMode() !== 'client';
+  $('wl').hidden = logoMode() === 'ours' || !/cetak/i.test([$('topLine').value, $('title').value, $('tagline').value, $('buttonText').value].join(' '));
 }
+document.querySelectorAll('input[name=cv-logo]').forEach(r => r.addEventListener('change', draw));
+// Client logo: shrunk in the browser (max 1200×600), kept as PNG so see-through stays see-through.
+$('lfile').addEventListener('change', async () => {
+  const f = $('lfile').files[0]; if (!f) return;
+  try{
+    const bmp = await createImageBitmap(f);
+    const s = Math.min(1, 1200 / bmp.width, 600 / bmp.height);
+    const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * s); cv.height = Math.round(bmp.height * s);
+    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    newLogo = cv.toDataURL('image/png'); $('clogo').src = newLogo;
+    $('msg').className = 'msg'; $('msg').textContent = 'Logo ready – press Save start screen.';
+  }catch(e){ $('msg').className = 'msg bad'; $('msg').textContent = 'Could not read that logo. Try a PNG or JPG.'; }
+});
 ['topLine','title','tagline','buttonText'].forEach(id => $(id).addEventListener('input', draw));
 document.querySelectorAll('input[name=cv-ts]').forEach(r => r.addEventListener('change', draw));
 // Shrink the photo in the browser before sending (fast upload, small file), max 1440×2560.
@@ -688,11 +714,12 @@ $('vremove').onclick = () => { newVideo = null; removeVideo = true; $('vfile').v
 $('reset').onclick = () => fill({ ...defaults, textStyle: style() });
 $('save').onclick = async () => {
   if (uploading) return;
+  if (logoMode() === 'client' && !newLogo && !$('clogo').getAttribute('src')){ $('msg').className = 'msg bad'; $('msg').textContent = "Please choose the client's logo file first."; return; }
   $('save').disabled = true;
   try{
     await send(${jsonForScript(saveUrl)}, { topLine: $('topLine').value, title: $('title').value, tagline: $('tagline').value,
-      buttonText: $('buttonText').value, textStyle: style(), image: newImage || undefined, removeImage, video: newVideo || undefined, removeVideo }, $('msg'));
-    newImage = null; removeImage = false; newVideo = null; removeVideo = false; $('file').value = ''; $('vfile').value = '';
+      buttonText: $('buttonText').value, textStyle: style(), image: newImage || undefined, removeImage, video: newVideo || undefined, removeVideo, logo: logoMode(), logoImage: newLogo || undefined }, $('msg'));
+    newImage = null; removeImage = false; newVideo = null; removeVideo = false; newLogo = null; $('file').value = ''; $('vfile').value = ''; $('lfile').value = '';
   }catch(e){} finally{ $('save').disabled = false; }
 };
 fill(saved);
@@ -1303,7 +1330,15 @@ async function buildCover(b, old) {
     tagline: text(b.tagline, 100),
     buttonText: text(b.buttonText, 30) || DEFAULT_COVER.buttonText,
     textStyle: b.textStyle === "light" ? "light" : "dark",
+    logo: ["client", "none"].includes(b.logo) ? b.logo : "ours",
   };
+  if (typeof b.logoImage === "string" && b.logoImage.startsWith("data:image/")) {
+    const input = Buffer.from(b.logoImage.split(",")[1] || "", "base64");
+    const name = `logo-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.png`;
+    await sharp(input).resize({ width: 1200, height: 600, fit: "inside", withoutEnlargement: true }).png().toFile(path.join(ASSET_DIR, name));
+    cover.logoFile = name;
+  }
+  if (cover.logo === "client" && !cover.logoFile) cover.logo = "ours";
   if (typeof b.image === "string" && b.image.startsWith("data:image/")) {
     const input = Buffer.from(b.image.split(",")[1] || "", "base64");
     const name = `cover-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.jpg`;
@@ -1325,11 +1360,11 @@ const VIDEO_MAX_MB = 60;
 // Videos uploaded but never saved are removed after a day.
 function tidyCovers() {
   const covers = [loadSettings().cover, ...loadEvents().map((e) => e.cover || {})];
-  const keep = new Set(covers.flatMap((c) => [c.image, c.video]).filter(Boolean));
+  const keep = new Set(covers.flatMap((c) => [c.image, c.video, c.logoFile]).filter(Boolean));
   for (const f of fs.readdirSync(ASSET_DIR)) {
     if (keep.has(f)) continue;
     const full = path.join(ASSET_DIR, f);
-    if (f.startsWith("cover-")) fs.rmSync(full, { force: true });
+    if (f.startsWith("cover-") || f.startsWith("logo-")) fs.rmSync(full, { force: true });
     else if (f.startsWith("video-") && Date.now() - fs.statSync(full).mtimeMs > 24 * 3600e3) fs.rmSync(full, { force: true });
   }
 }

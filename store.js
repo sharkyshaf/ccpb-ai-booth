@@ -56,6 +56,8 @@ export const DEFAULT_COVER = {
   tagline: "Ingat photobooth, ingat Cetak Cetak",
   buttonText: "Tap to start",
   textStyle: "dark", // "dark" text for light photos, "light" text for dark photos
+  logo: "ours", // "ours" (Cetak Cetak Photobooth), "client" (logoFile), "none" (white label)
+  logoFile: null, // client's logo, file name in ASSET_DIR, e.g. logo-1733650000000-a1b2c3.png
 };
 
 export function loadSettings() {

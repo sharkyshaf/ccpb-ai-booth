@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 49,
+    version: 50,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -138,7 +138,13 @@ app.get("/api/themes", (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({
     themes,
-    cover: { ...coverText, imageUrl: image ? `/cover/${image}` : null, videoUrl: coverText.video ? `/cover/${coverText.video}` : null },
+    cover: {
+      ...coverText,
+      imageUrl: image ? `/cover/${image}` : null,
+      videoUrl: coverText.video ? `/cover/${coverText.video}` : null,
+      logo: coverText.logo === "none" ? "none" : coverText.logo === "client" && coverText.logoFile ? "client" : "ours",
+      logoUrl: coverText.logo === "client" && coverText.logoFile ? `/cover/${coverText.logoFile}` : null,
+    },
     event: ev ? { name: ev.name, code: ev.code, fixed: !!(code && ev.code === cleanCode(code)) } : null,
     codeNotFound: !!code && !eventByCode(code),
     booth: boothSettings(code), // countdowns, review time, mirror
