@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 44,
+    version: 45,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -367,44 +367,59 @@ app.get("/p/:id", (req, res) => {
     photoEv = photoEvent(meta);
     deleteRequested = !!meta.deleteRequestedAt;
     const ev = meta.eventId && loadEvents().find((e) => e.id === meta.eventId && e.albumOn);
-    if (ev && !deleteRequested) albumLink = `<a class="btn ghost" href="/album/${ev.albumToken}">See all photos from ${escapeHtml(ev.name)}</a>`;
+    if (ev && !deleteRequested) albumLink = `<a class="btn line" href="/album/${ev.albumToken}">${gIcon(`<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>`, 18)} See all event photos</a>`;
   } catch {} // older photos have no details file
   res.set("Cache-Control", "no-store");
   res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Your AI Portrait · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
-<style>body{margin:0;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px}
-h2,h3{font-family:"Montserrat",sans-serif;font-weight:600}
-h2{font-size:30px;margin:8px 0 16px}
-.logo{width:150px;height:auto;display:block;margin:4px auto 0}
-.photo{display:block;width:100%;max-width:480px;margin:0 auto;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.15)}
-.btn{display:inline-block;margin:18px 0 8px;padding:14px 32px;background:#1d1b1c;color:#fff;border:0;border-radius:999px;text-decoration:none;font:700 16px "Montserrat",sans-serif;cursor:pointer}
-.btn.ghost{background:transparent;color:#1d1b1c;border:1.5px solid #1d1b1c;margin-top:0}
-.btn.sm{padding:11px 24px;font-size:14px;margin:12px 0 0}
-p{color:#6d6a6c;font-size:14px}
-.privacy{max-width:440px;margin:26px auto 6px;background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 4px 14px rgba(0,0,0,.06)}
-.privacy h3{font-size:21px;margin:0 0 6px}
-.privacy p{margin:0;line-height:1.5;color:#4a4749}
+<style>
+*{box-sizing:border-box}
+/* "Gallery print" design (picked by Shaf 9 Dec 2026): warm off-white page, photo mounted like a framed print */
+body{margin:0;background:#f6f3ee;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:26px 22px 20px}
+main{max-width:480px;margin:0 auto}
+.logo{width:76px;height:auto;display:block;margin:0 auto}
+.eyebrow{font-size:11px;letter-spacing:.28em;font-weight:700;color:${BRAND.booth};margin:18px 0 6px}
+h1{font-size:24px;font-weight:700;line-height:1.25;margin:0}
+.meta{font-size:13px;color:#7a7678;margin:6px 0 20px}
+.mount{background:#fff;padding:10px;border-radius:6px;box-shadow:0 1px 2px rgba(0,0,0,.06),0 18px 40px rgba(80,60,40,.16)}
+.photo{display:block;width:100%;border-radius:2px}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:22px 0 0;padding:15px 24px;background:#1d1b1c;color:#fff;border:0;border-radius:999px;text-decoration:none;font:700 16px "Montserrat",sans-serif;cursor:pointer}
+.btn.line{background:transparent;color:#1d1b1c;border:1.5px solid #1d1b1c;margin-top:10px;font-size:15px}
+.tip{color:#8a8789;font-size:12.5px;margin:12px 0 0}
+.privacy{margin:26px 0 0;padding:20px 0 0;border-top:1px solid #e6e0d8}
+.privacy h3{font-size:15px;font-weight:700;margin:0 0 6px;display:flex;align-items:center;justify-content:center;gap:7px}
+.privacy h3 svg{color:${BRAND.green}}
+.privacy p{margin:0;line-height:1.55;color:#5a5759;font-size:13.5px}
 .privacy .done{color:#2f7a4a;font-weight:700}
+.reqbtn{margin-top:12px;background:none;border:1.5px solid #cfcdcf;border-radius:999px;padding:10px 22px;font:600 14px "Montserrat",sans-serif;color:#1d1b1c;cursor:pointer}
+.foot{margin-top:26px}.foot p{font-size:12px;color:#8a8789;margin:10px 0 0}
 ${MISTAKE_CSS}
-#ask{position:fixed;inset:0;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px}
+.mk h3{display:block}
+#ask{position:fixed;inset:0;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px;z-index:10}
 #ask.on{display:flex}
 #ask .box{background:#fff;border-radius:20px;max-width:400px;width:100%;padding:24px;text-align:left;box-shadow:0 20px 60px rgba(0,0,0,.25)}
-#ask h3{font-size:24px;margin:0 0 8px}
+#ask h3{font-size:20px;font-weight:700;margin:0 0 8px}
 #ask p{color:#4a4749;font-size:15px;line-height:1.5;margin:0}
-#ask .row{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;flex-wrap:wrap}
-#ask .btn{margin:0;padding:11px 22px;font-size:14px}
-#ask .red{background:#a1342d}</style></head><body>
-<img class="logo" src="/logo-day.png" alt="Cetak Cetak Photobooth"><h2>Your AI Portrait</h2><img class="photo" src="/photos/${id}.jpg" alt="Your photo">
-<br><a class="btn" href="/photos/${id}.jpg" download="cetakcetak-${id}.jpg">Download photo</a>${albumLink ? `<br>${albumLink}` : ""}
-<p>iPhone: press and hold the photo, then tap "Save to Photos".</p>
+#ask .row{display:flex;flex-direction:column-reverse;gap:10px;margin-top:20px}
+#ask .btn{margin:0;padding:13px 22px;font-size:15px}
+#ask .btn.ghost{background:transparent;color:#1d1b1c;border:1.5px solid #1d1b1c}
+#ask .red{background:#a1342d}</style></head><body><main>
+<img class="logo" src="/logo-day.png" alt="Cetak Cetak Photobooth">
+${photoEv
+    ? `<div class="eyebrow">YOUR AI PORTRAIT</div><h1>${escapeHtml(photoEv.name)}</h1><div class="meta">${escapeHtml(photoEv.day)}${photoEv.location ? ` · ${escapeHtml(photoEv.location)}` : ""}</div>`
+    : `<h1 style="margin-top:18px">Your AI Portrait</h1><div class="meta"></div>`}
+<div class="mount"><img class="photo" src="/photos/${id}.jpg" alt="Your photo"></div>
+<a class="btn" href="/photos/${id}.jpg" download="cetakcetak-${id}.jpg">${gIcon(`<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5"/><path d="M5 19h14"/>`, 19)} Download photo</a>${albumLink}
+<p class="tip">iPhone: press and hold the photo, then tap "Save to Photos".</p>
 <div class="privacy" id="privacy">${
     deleteRequested
       ? `<h3>Deletion requested ✓</h3><p class="done">This photo has been removed.</p>`
-      : `<h3>Your privacy matters to us</h3><p>After you've downloaded your photo, you can ask us to delete it. Tap <b>Request deletion</b> and it will be removed from the event album straight away.</p>
-<button class="btn ghost sm" id="reqBtn" type="button">Request deletion</button>`
+      : `<h3>${gIcon(`<path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/>`, 17)} Your privacy matters to us</h3><p>After you've downloaded your photo, you can ask us to delete it. Tap <b>Request deletion</b> and it will be removed from the event album straight away.</p>
+<button class="reqbtn" id="reqBtn" type="button">Request deletion</button>`
   }</div>
-<p>Cetak Cetak Photobooth · <a href="https://cetakcetakphotobooth.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px">cetakcetakphotobooth.com</a></p>
+<div class="foot">${rainbowDots()}<p>Cetak Cetak Photobooth · <a href="https://cetakcetakphotobooth.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px">cetakcetakphotobooth.com</a></p></div>
+</main>
 <div id="ask" role="alertdialog" aria-modal="true"><div class="box"><h3>Request deletion?</h3>
 <p>Please make sure you've downloaded your photo first. It will be removed from the event album right away.</p>
 <div class="row"><button class="btn ghost" id="no" type="button">Cancel</button><button class="btn red" id="yes" type="button">Yes, request deletion</button></div></div></div>
@@ -420,7 +435,7 @@ document.getElementById('yes').onclick = async () => {
     if (!r.ok) throw new Error();
     ask.classList.remove('on');
     document.getElementById('privacy').innerHTML = ${JSON.stringify(`<h3>Photo removed ✓</h3><p class="done">We have removed the photo based on your request.</p>${mistakeHelp(id, photoEv)}`).replace(/</g, "\\u003c")};
-    document.querySelectorAll('a.btn.ghost').forEach(a => a.remove()); // album link
+    document.querySelectorAll('a.btn.line').forEach(a => a.remove()); // album link
   }catch(e){ yes.disabled = false; yes.textContent = 'Try again'; }
 };
 </script>${COUNTDOWN_JS}</body></html>`);
