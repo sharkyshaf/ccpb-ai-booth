@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -172,10 +173,66 @@ export function boothCover(code = "") {
 }
 
 // ---------- Event overlay (4x6 frame printed on every photo of the event) ----------
-// Returns the overlay file to use for new photos of this event, or null (none, switched off, or file missing).
-export function eventOverlayPath(eventId) {
+// Returns this event's overlay for new photos – { path, file, fit, window } – or null (none, switched off, file missing).
+export async function eventOverlay(eventId) {
   const o = eventId && loadEvents().find((e) => e.id === eventId)?.overlay;
   if (!o || o.on === false || !OVERLAY_NAME.test(o.file || "")) return null;
   const full = path.join(OVERLAY_DIR, o.file);
-  return fs.existsSync(full) ? full : null;
+  if (!fs.existsSync(full)) return null;
+  const window = o.fit === false ? null : await overlayWindow(o.file);
+  return { path: full, file: o.file, fit: !!window, window };
+}
+
+// Finds the see-through "window" of a 1200x1800 overlay: the clear area joined to the centre of the picture.
+//   box (x, y, w, h): where the AI photo is placed (covers the whole window, so no gaps)
+//   safeTop / safeBottom: rows in the middle of the window where the frame stops covering – faces go between them
+// Returns null when the overlay is see-through almost everywhere (thin border) – then the photo fills the full 4x6 as before.
+const windowCache = new Map();
+export async function overlayWindow(file) {
+  if (windowCache.has(file)) return windowCache.get(file);
+  const S = 4, W = 300, H = 450; // look at a 1/4-size copy: fast and exact enough
+  const alpha = await sharp(path.join(OVERLAY_DIR, file)).ensureAlpha().resize(W, H, { fit: "fill" }).extractChannel(3).raw().toBuffer();
+  const clear = (x, y) => alpha[y * W + x] < 128;
+  let win = null;
+  const cx = W / 2, cy = H / 2;
+  if (clear(cx, cy)) {
+    // flood fill from the centre
+    const seen = new Uint8Array(W * H), stack = [cy * W + cx];
+    seen[cy * W + cx] = 1;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    while (stack.length) {
+      const i = stack.pop(), x = i % W, y = (i - x) / W;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const j = ny * W + nx;
+        if (!seen[j] && clear(nx, ny)) { seen[j] = 1; stack.push(j); }
+      }
+    }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bw < W * 0.97 || bh < H * 0.97) {
+      // middle 40% of the window: lowest point the frame reaches from the top, highest point from the bottom
+      let top = y0, bottom = y1;
+      for (let x = Math.round(x0 + bw * 0.3); x <= Math.round(x0 + bw * 0.7); x++) {
+        let t = y0; while (t < y1 && !seen[t * W + x]) t++;
+        let b = y1; while (b > y0 && !seen[b * W + x]) b--;
+        if (t > top) top = t;
+        if (b < bottom) bottom = b;
+      }
+      win = { x: x0 * S, y: y0 * S, w: bw * S, h: bh * S, safeTop: top * S, safeBottom: (bottom + 1) * S };
+    }
+  }
+  windowCache.set(file, win);
+  return win;
+}
+
+// Picture shapes the AI can make; pick the one closest to the window.
+const AI_SHAPES = { "9:16": 9 / 16, "2:3": 2 / 3, "3:4": 3 / 4, "4:5": 4 / 5, "1:1": 1 };
+export function closestShape(w, h) {
+  let best = "2:3", diff = Infinity;
+  for (const [k, r] of Object.entries(AI_SHAPES)) {
+    const d = Math.abs(Math.log(w / h / r));
+    if (d < diff) { diff = d; best = k; }
+  }
+  return best;
 }

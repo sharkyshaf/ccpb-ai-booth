@@ -9,7 +9,7 @@ import sharp from "sharp";
 import archiver from "archiver";
 import QRCode from "qrcode";
 import {
-  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, MAX_REFS, OVERLAY_DIR, OVERLAY_NAME,
+  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, MAX_REFS, OVERLAY_DIR, OVERLAY_NAME, overlayWindow, closestShape,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
   loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
   newEventCode, cleanCode, CODE_RE, RESERVED_CODES, DEFAULT_BOOTH, cleanBooth,
@@ -957,12 +957,18 @@ const OVERLAY_CSS = `
 .ovruler{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:8px;font-weight:600}
 .ovcap{text-align:center;font-size:12px;color:var(--muted);margin-top:6px;font-weight:600}`;
 
-function overlayBlock(e, sampleUrl) {
+function overlayBlock(e, sampleUrl, win) {
   const o = e.overlay && OVERLAY_NAME.test(e.overlay.file || "") && fs.existsSync(path.join(OVERLAY_DIR, e.overlay.file)) ? e.overlay : null;
   const tick = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
   const up = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 20h14"/></svg>`;
   const when = o ? `${dayLabel(new Date(o.uploadedAt))}, ${timeLabel(new Date(o.uploadedAt))}` : "";
   const small = o && o.origW < 1200;
+  const fit = o && o.fit !== false && win;
+  const pct = (v, of) => ((v / of) * 100).toFixed(2) + "%";
+  const photoStyle = fit ? ` style="left:${pct(win.x, 1200)};top:${pct(win.y, 1800)};width:${pct(win.w, 1200)};height:${pct(win.h, 1800)}"` : "";
+  const fitRow = o && win
+    ? `<div class="ovtoggle"><div><b>Fit the photo inside the frame's window</b><small>Window found: ${win.w} × ${win.h} px. The AI makes ${closestShape(win.w, win.h)} pictures that fill only the window, and keeps faces clear of the frame${win.safeTop - win.y > win.h * 0.03 ? " (space left above the heads)" : ""}.</small></div><label class="toggle"><input type="checkbox" id="ovfit" ${fit ? "checked" : ""}><span class="tr"></span></label></div>`
+    : "";
   return `<div class="ovgrid"><div>
 <label class="ovdrop" id="ovdrop">${up}<b>${o ? "Drop a new overlay here or tap to replace" : "Drop the overlay here or tap to choose"}</b><small>PNG · 4 × 6 inch portrait · 1200 × 1800 px (or bigger, same shape)</small><input type="file" id="ovfile" accept="image/png" hidden></label>
 ${o ? `<div class="ovfile"><img src="/admin/overlay/${o.file}" alt=""><div><b>${escapeHtml(o.name || "overlay.png")}</b>Uploaded ${escapeHtml(when)}</div>${o.on === false ? `<span class="tag">Off</span>` : `<span class="tag on">${tick} Ready</span>`}</div>
@@ -970,7 +976,8 @@ ${o ? `<div class="ovfile"><img src="/admin/overlay/${o.file}" alt=""><div><b>${
 ${small ? `<div class="warn">⚠ Smaller than 1200 × 1800 px – may print a little soft</div>` : ""}<div class="ok">${tick} ${o.kb >= 1024 ? (o.kb / 1024).toFixed(1) + " MB" : o.kb + " KB"}</div></div>` : `<p class="muted" style="margin:14px 0 0">No overlay yet – photos from this event print without a frame.</p>`}
 <div class="ovrow"><a class="btn ghost" href="/admin/overlay-template.png" download="cetak-cetak-4x6-template.png">${ICON.download} Blank 4×6 template</a>${o ? `<button class="btn danger" id="ovdel" type="button">Remove overlay</button>` : ""}<span class="msg" id="ovmsg"></span></div>
 ${o ? `<div class="ovtoggle"><div><b>Use the overlay on this event's photos</b><small>Turn off to keep the file but make photos without it.</small></div><label class="toggle"><input type="checkbox" id="ovon" ${o.on === false ? "" : "checked"}><span class="tr"></span></label></div>` : ""}
-</div><div class="ovprev"><div class="ovprint">${sampleUrl ? `<img src="${sampleUrl}" alt="">` : `<span class="ph">GUEST PHOTO</span>`}${o ? `<img src="/admin/overlay/${o.file}" alt="" id="ovimg"${o.on === false ? ` style="opacity:.25"` : ""}>` : ""}</div>
+${fitRow}
+</div><div class="ovprev"><div class="ovprint">${fit && sampleUrl ? `<img src="${sampleUrl}" alt="" style="filter:blur(10px);transform:scale(1.1)">` : ""}${sampleUrl ? `<img src="${sampleUrl}" alt="" id="ovphoto"${photoStyle}>` : `<span class="ph">GUEST PHOTO</span>`}${o ? `<img src="/admin/overlay/${o.file}" alt="" id="ovimg"${o.on === false ? ` style="opacity:.25"` : ""}>` : ""}</div>
 <div class="ovruler"><span>4 in wide</span><span>6 in tall</span></div><div class="ovcap">Preview on a sample photo</div></div></div>`;
 }
 
@@ -1003,6 +1010,10 @@ const OVERLAY_JS = (eventId) => `
   if (del) del.onclick = async () => {
     if (!(await ask({ title: 'Remove the overlay?', text: 'New photos from this event will have no frame. Photos already taken keep theirs.', ok: 'Remove overlay', danger: true }))) return;
     try { await send('/admin/api/events/${eventId}/overlay/delete', {}, msg); location.hash = 'overlay'; location.reload(); } catch (e) {}
+  };
+  const fit = document.getElementById('ovfit');
+  if (fit) fit.onchange = async () => {
+    try { await send('/admin/api/events/${eventId}/overlay/fit', { fit: fit.checked }, msg); location.hash = 'overlay'; location.reload(); } catch (e) { fit.checked = !fit.checked; }
   };
   const on = document.getElementById('ovon');
   if (on) on.onchange = async () => {
@@ -1079,7 +1090,7 @@ ${coverEditor({ ...DEFAULT_COVER, ...(e.cover || {}) }, `/admin/api/events/${e.i
 <div style="max-width:760px">${boothSettingsBlock({ ...(loadSettings().booth || {}), ...(e.booth || {}) }, `/admin/api/events/${e.id}/booth-settings`)}</div></div>
 <div class="panel" id="overlay" style="margin-top:20px"><h2><span class="step">6</span>Photo overlay <span style="font-weight:600;font-size:14px;color:var(--muted)">· 4 × 6 inch</span></h2>
 <p class="muted" style="margin:0 0 18px">A frame printed on every photo from this event – names, date, logo. Applies to new photos from now on.</p>
-${overlayBlock(e, listPhotos().find((p) => !p.overlay)?.id ? `/photos/${listPhotos().find((p) => !p.overlay).id}.jpg` : "")}</div>
+${overlayBlock(e, listPhotos().find((p) => !p.overlay)?.id ? `/photos/${listPhotos().find((p) => !p.overlay).id}.jpg` : "", e.overlay?.file && OVERLAY_NAME.test(e.overlay.file) && fs.existsSync(path.join(OVERLAY_DIR, e.overlay.file)) ? await overlayWindow(e.overlay.file) : null)}</div>
 <div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">7</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
 ${photos.length ? `<div class="right"><a class="btn" href="/admin/events/${e.id}/zip">${ICON.download} Download all</a></div>` : ""}</div>
 ${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
@@ -1479,6 +1490,9 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
   });
   app.post("/admin/api/events/:id/overlay/on", sameSiteJson, (req, res) => {
     if (updateEvent(req.params.id, res, (e) => { if (e.overlay) e.overlay.on = req.body?.on !== false; })) res.json({ ok: true, message: req.body?.on === false ? "Overlay off ✓" : "Overlay on ✓" });
+  });
+  app.post("/admin/api/events/:id/overlay/fit", sameSiteJson, (req, res) => {
+    if (updateEvent(req.params.id, res, (e) => { if (e.overlay) e.overlay.fit = req.body?.fit !== false; })) res.json({ ok: true, message: "Saved ✓" });
   });
   app.post("/admin/api/events/:id/overlay/delete", sameSiteJson, (req, res) => {
     let old = null;

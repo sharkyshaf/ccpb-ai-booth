@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, eventOverlayPath, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, eventOverlay, closestShape, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 46,
+    version: 47,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -170,32 +170,34 @@ app.post("/api/generate", async (req, res) => {
     const refs = (theme.refs || [])
       .filter((f) => REF_NAME.test(f) && fs.existsSync(path.join(REF_DIR, f)))
       .map((f) => `data:image/jpeg;base64,${fs.readFileSync(path.join(REF_DIR, f)).toString("base64")}`);
-    const prompt = `${theme.prompt}\nThere ${peopleCount === 1 ? "is 1 person" : `are ${peopleCount} people`} in the photo.\n${refs.length ? REF_RULES(refs.length) + "\n" : ""}${BASE_RULES}`;
+    // This event's 4x6 overlay. With a frame window: AI makes the window's shape and keeps faces clear of the frame.
+    const overlay = await eventOverlay(eventId);
+    const aspect = overlay?.fit ? closestShape(overlay.window.w, overlay.window.h) : "2:3";
+    const prompt = `${theme.prompt}\nThere ${peopleCount === 1 ? "is 1 person" : `are ${peopleCount} people`} in the photo.\n${refs.length ? REF_RULES(refs.length) + "\n" : ""}${overlay?.fit ? framingRule(overlay.window) + "\n" : ""}${BASE_RULES}`;
 
     let resultBuffer;
     if (DEMO_MODE) {
       resultBuffer = await demoTransform(image);
     } else {
       try {
-        resultBuffer = await callOpenRouter(image, prompt, useModel, pickedModel ? 170_000 : MAIN_TIMEOUT_MS, refs);
+        resultBuffer = await callOpenRouter(image, prompt, useModel, pickedModel ? 170_000 : MAIN_TIMEOUT_MS, refs, aspect);
       } catch (err) {
         // A model picked on purpose for testing gets no backup, so the test shows that model's real result.
         if (pickedModel || !canUseBackup(err)) throw err;
         console.warn(`[generate] ${useModel} failed (${String(err.message).slice(0, 200)}) – trying backup ${FALLBACK_MODEL}`);
         useModel = FALLBACK_MODEL;
         usedFallback = true;
-        resultBuffer = await callOpenRouter(image, prompt, useModel, FALLBACK_TIMEOUT_MS, refs);
+        resultBuffer = await callOpenRouter(image, prompt, useModel, FALLBACK_TIMEOUT_MS, refs, aspect);
       }
     }
 
-    const overlayPath = eventOverlayPath(eventId); // this event's 4x6 overlay, if staff uploaded one
-    const finalBuffer = await applyFrame(resultBuffer, overlayPath);
+    const finalBuffer = await applyFrame(resultBuffer, overlay);
     const id = crypto.randomBytes(6).toString("hex");
     fs.writeFileSync(path.join(PHOTO_DIR, `${id}.jpg`), finalBuffer);
     const seconds = Math.round((Date.now() - started) / 1000);
     fs.writeFileSync(
       path.join(META_DIR, `${id}.json`),
-      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, overlay: overlayPath ? path.basename(overlayPath) : null, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
+      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, overlay: overlay ? overlay.file : null, fitWindow: !!overlay?.fit, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
     );
 
     const base = PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
@@ -465,7 +467,14 @@ function canUseBackup(err) {
 // Added to the prompt when a look has reference pictures: copy the style, never the people in them.
 const REF_RULES = (n) => `REFERENCE PICTURES: after the guests' photo there ${n === 1 ? "is 1 reference picture" : `are ${n} reference pictures`}. Use them ONLY as a style guide for the outfit, colours, fabrics, setting, decor, lighting and mood. Never copy any face, person, body or text from them and never add their people to the result. The only people in the final image are the guests from the FIRST photo, with their faces unchanged.`;
 
-async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, timeoutMs = 170_000, refs = []) {
+// Added to the prompt when the event's frame covers part of the picture (e.g. a title banner on top).
+function framingRule(win) {
+  const top = Math.ceil(((win.safeTop - win.y) / win.h) * 100) + 3;
+  const bottom = Math.ceil(((win.y + win.h - win.safeBottom) / win.h) * 100) + 3;
+  return `FRAMING: this picture is printed inside a decorative frame that covers the top ${top}%${bottom > 5 ? ` and the bottom ${bottom}%` : ""} of it. Keep that area plain background. Every head, hijab, face and hand must be fully inside the uncovered part, with a little space above the tallest head.`;
+}
+
+async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, timeoutMs = 170_000, refs = [], aspect = "2:3") {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -480,7 +489,7 @@ async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, ti
       body: JSON.stringify({
         model,
         modalities: ["image", "text"],
-        image_config: { aspect_ratio: "2:3" },
+        image_config: { aspect_ratio: aspect },
         messages: [
           {
             role: "user",
@@ -555,12 +564,20 @@ async function limitImageWork(fn) {
 }
 
 // Photo → 1200x1800 (4x6 inch at 300 dpi) JPG, with the event's overlay on top (else the old global frame.png, if any).
-async function applyFrame(buffer, overlayPath = null) {
-  return limitImageWork(() => applyFrameNow(buffer, overlayPath));
+// "Fit inside the window": the photo fills only the frame's see-through window (a soft blurred copy fills behind it).
+async function applyFrame(buffer, overlay = null) {
+  return limitImageWork(() => applyFrameNow(buffer, overlay));
 }
-async function applyFrameNow(buffer, overlayPath) {
+async function applyFrameNow(buffer, overlay) {
+  if (overlay?.fit) {
+    const { x, y, w, h } = overlay.window;
+    const back = await sharp(buffer).rotate().resize(1200, 1800, { fit: "cover" }).blur(30).png().toBuffer();
+    const photo = await sharp(buffer).rotate().resize(w, h, { fit: "cover" }).png().toBuffer();
+    const frame = await sharp(overlay.path).resize(1200, 1800, { fit: "fill" }).png().toBuffer();
+    return sharp(back).composite([{ input: photo, left: x, top: y }, { input: frame }]).jpeg({ quality: 92 }).toBuffer();
+  }
   let img = sharp(buffer).rotate().resize({ width: 1200, height: 1800, fit: "cover" });
-  const framePath = overlayPath || (fs.existsSync(FRAME_PATH) ? FRAME_PATH : null);
+  const framePath = overlay?.path || (fs.existsSync(FRAME_PATH) ? FRAME_PATH : null);
   if (framePath) {
     const frame = await sharp(framePath).resize(1200, 1800, { fit: "fill" }).png().toBuffer();
     img = sharp(await img.png().toBuffer()).composite([{ input: frame }]);
