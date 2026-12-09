@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 39,
+    version: 40,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -261,7 +261,7 @@ const mistakeHelp = (id, ev) => {
   // Both texts are on the page; the countdown script swaps to "ended" when the time runs out.
   const ended = ev ? `<span class="ended"><b>The event has ended</b> (at ${escapeHtml(ev.endTime)}).<br>You can still WhatsApp our admin at ${phoneB}.</span>` : "";
   const how = ev
-    ? `<span class="live"${ev.open ? "" : " hidden"}>Visit our printing station now – the event ends at <b>${escapeHtml(ev.endTime)}</b>.
+    ? `<span class="live"${ev.open ? "" : " hidden"}>Visit our printing station now – our on-site crew can help, as long as the booth is still operating (until <b>${escapeHtml(ev.endTime)}</b>).
 <span class="cdn" data-end="${ev.endMs}"></span>Or WhatsApp our admin at ${phoneB}.</span>${ev.open ? ended.replace('class="ended"', 'class="ended" hidden') : ended}`
     : `WhatsApp our admin at ${phoneB}, or visit our printing station if the booth is still running at your event.`;
   return `<div class="mk"><h3>Removed it by mistake?</h3><p class="help">${how}</p>
@@ -289,7 +289,7 @@ setInterval(function tick(){
     var left = +el.dataset.end - Date.now(), help = el.closest('.help');
     if (left <= 0){ var l = help.querySelector('.live'), e = help.querySelector('.ended'); if (l) l.hidden = true; if (e) e.hidden = false; return; }
     var s = Math.floor(left / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60, p = function(n){ return (n < 10 ? '0' : '') + n; };
-    el.innerHTML = '⏳ Closes in <b>' + (h ? h + 'h ' + p(m) + 'm ' + p(sec) + 's' : m ? m + 'm ' + p(sec) + 's' : sec + 's') + '</b>';
+    el.innerHTML = '⏳ Closes in <b>' + (h >= 24 ? Math.floor(h / 24) + 'd ' + (h % 24) + 'h ' + p(m) + 'm' : h ? h + 'h ' + p(m) + 'm ' + p(sec) + 's' : m ? m + 'm ' + p(sec) + 's' : sec + 's') + '</b>';
   });
   return tick;
 }(), 1000);
