@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 41,
+    version: 42,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -309,10 +309,18 @@ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:c
 .card:before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:linear-gradient(90deg,${BRAND.red},${BRAND.yellow},${BRAND.green},${BRAND.blue},${BRAND.purple})}
 .logo{width:84px;display:block;margin:0 auto}
 .ok{width:46px;height:46px;border-radius:50%;background:${BRAND.green};color:#fff;display:flex;align-items:center;justify-content:center;margin:20px auto 12px}
-.ok{animation:pop .4s cubic-bezier(.34,1.56,.64,1) both}
-.ok path{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .32s cubic-bezier(.65,0,.35,1) .22s forwards}
-@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}
-@keyframes draw{to{stroke-dashoffset:0}}
+/* Tick loop (3.2s): rises up + pops in, tick draws, holds, fades out, repeats */
+.ok{animation:tickrise 3.2s ease-in-out infinite;will-change:transform,opacity}
+.ok path{stroke-dasharray:1;stroke-dashoffset:1;animation:tickdraw 3.2s infinite}
+@keyframes tickrise{
+  0%{opacity:0;transform:translateY(16px) scale(.6)}
+  12%{opacity:1;transform:translateY(-3px) scale(1.06);animation-timing-function:ease-out}
+  18%{opacity:1;transform:translateY(0) scale(1)}
+  86%{opacity:1;transform:translateY(0) scale(1)}
+  100%{opacity:0;transform:translateY(-6px) scale(.95)}}
+@keyframes tickdraw{
+  0%,14%{stroke-dashoffset:1;animation-timing-function:cubic-bezier(.65,0,.35,1)}
+  26%,100%{stroke-dashoffset:0}}
 @media (prefers-reduced-motion:reduce){.ok,.ok path{animation:none;stroke-dashoffset:0}}
 h1{font-size:22px;font-weight:700;line-height:1.3;margin:0}
 .sub{color:#6d6a6c;font-size:14px;margin:8px 0 0}
