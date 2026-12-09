@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 34,
+    version: 35,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -210,8 +210,19 @@ app.post("/api/generate", async (req, res) => {
 // Guests who removed their photo by mistake: WhatsApp the admin (message already has the photo code) or visit the printing station.
 const ADMIN_WHATSAPP = "601154237298"; // shown as +60 11-5423 7298
 const photoCode = (id) => String(id).slice(0, 6);
-const whatsappLink = (id) =>
-  `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(`Hi Cetak Cetak Photobooth, I removed my AI photo by mistake. Can you bring it back? Photo code: ${photoCode(id)}`)}`;
+// Pre-filled message: event name + date + photo code, so the admin finds it fast in the Archive.
+const whatsappLink = (id, ev) =>
+  `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(
+    [
+      "Hi Cetak Cetak Photobooth, I removed my AI photo by mistake. Can you bring it back?",
+      "",
+      ev ? `Event: ${ev.name}` : "",
+      ev ? `Date: ${ev.day} (${ev.time})` : "",
+      `Photo code: ${photoCode(id)}`,
+    ]
+      .filter((l, i) => l || i === 1)
+      .join("\n")
+  )}`;
 // The event a photo belongs to: name, "Tue, 8 Dec 2026", "8:00 pm – 11:00 pm", and whether the booth is still running.
 const MY_TZ = "Asia/Kuala_Lumpur";
 function photoEvent(meta) {
@@ -226,14 +237,14 @@ const eventBox = (ev) =>
   ev ? `<div class="evbox"><b>${escapeHtml(ev.name)}</b><span>${escapeHtml(ev.day)} · ${escapeHtml(ev.time)}</span>${ev.location ? `<span>${escapeHtml(ev.location)}</span>` : ""}</div>` : "";
 // While the event is on: visit the printing station or WhatsApp. After it ends: WhatsApp only.
 const mistakeHelp = (id, ev) => {
-  const phone = `<a href="${whatsappLink(id)}" target="_blank" rel="noopener">+60 11-5423 7298</a>`;
+  const phone = `<a href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">+60 11-5423 7298</a>`;
   const how = ev && ev.open
     ? `Visit our printing station now – the booth is open until ${escapeHtml(ev.endTime)}.<br>Or WhatsApp our admin at ${phone}.`
     : ev
       ? `The booth has closed, but you can WhatsApp our admin at ${phone}.`
       : `WhatsApp our admin at ${phone}, or visit our printing station if the booth is still running at your event.`;
   return `<p class="mistake"><b>Removed it by mistake?</b><br>${how}</p>
-<a class="wa" href="${whatsappLink(id)}" target="_blank" rel="noopener">WhatsApp our admin</a>
+<a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">WhatsApp our admin</a>
 <p class="code">Photo code: <b>${photoCode(id)}</b></p>`;
 };
 const MISTAKE_CSS = `.mistake{margin-top:16px!important}.mistake a{color:#1d1b1c;font-weight:700;white-space:nowrap}
@@ -252,7 +263,7 @@ h2{font-family:"Montserrat",sans-serif;font-size:24px;line-height:1.25;margin:0 
 <div class="box"><img src="/logo-day.png" alt="Cetak Cetak Photobooth" style="width:92px;display:block;margin:0 auto 12px">${
     byGuest
       ? `<h2>We have removed the photo based on your request</h2>${eventBox(ev)}<p>It's no longer in the event album.</p>${mistakeHelp(id, ev)}`
-      : `<h2>This photo has been removed</h2>${eventBox(ev)}<p>It's no longer in the event album. Questions? WhatsApp our admin at <a href="${whatsappLink(id)}" target="_blank" rel="noopener" style="color:#1d1b1c;font-weight:700;white-space:nowrap">+60 11-5423 7298</a>.</p><p class="code">Photo code: <b>${photoCode(id)}</b></p>`
+      : `<h2>This photo has been removed</h2>${eventBox(ev)}<p>It's no longer in the event album. Questions? WhatsApp our admin at <a href="${whatsappLink(id, ev)}" target="_blank" rel="noopener" style="color:#1d1b1c;font-weight:700;white-space:nowrap">+60 11-5423 7298</a>.</p><p class="code">Photo code: <b>${photoCode(id)}</b></p>`
   }
 <p class="small">Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div></body></html>`;
 }
