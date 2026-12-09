@@ -383,7 +383,8 @@ function page(title, active, body) {
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:"Montserrat",system-ui,sans-serif;padding:0 16px 110px}
 .wrap{max-width:1200px;margin:0 auto}
-.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:18px 0 14px;border-bottom:1px solid var(--line);margin-bottom:22px}
+.topbar{background:#fff;margin:0 -16px 26px;padding:0 16px;box-shadow:0 1px 0 var(--line),0 4px 16px rgba(0,0,0,.04)}
+.top{max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:14px 0}
 .brand{display:flex;align-items:center;gap:14px;margin-right:auto;text-decoration:none;color:var(--ink)}
 .brand img{height:52px;width:auto;display:block}
 .brand span{font-size:17px;font-weight:600;padding-left:14px;border-left:1.5px solid var(--line)}
@@ -391,7 +392,7 @@ nav{display:flex;gap:4px;flex-wrap:wrap}
 nav a{display:inline-flex;align-items:center;gap:6px;padding:8px 15px;border-radius:999px;text-decoration:none;color:var(--ink);font-weight:500;font-size:15px}
 nav a:hover{background:rgba(29,27,28,.06)}
 nav a.on{background:var(--ink);color:#fff}
-nav .n{font-size:11px;font-weight:700;background:rgba(29,27,28,.1);border-radius:999px;padding:2px 7px}
+nav .n{font-size:11px;font-weight:700;background:#efeeef;border-radius:999px;padding:2px 7px}
 nav a.on .n{background:rgba(255,255,255,.22)}
 h1{font-size:30px;font-weight:700;margin:0;line-height:1.15}
 h2{font-size:21px;font-weight:700;margin:0}
@@ -439,14 +440,14 @@ ${SELBAR_CSS}
 #qrbox .link{display:flex;gap:8px;margin:6px 0 4px} #qrbox .link input{flex:1;font-size:13px}
 #qrbox .btns{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:16px}
 @keyframes askfade{from{opacity:0}} @keyframes askpop{from{transform:translateY(8px) scale(.97);opacity:0}}
-</style></head><body><div class="wrap">
-<div class="top"><a class="brand" href="/admin/events"><img src="/logo-day.png" alt="Cetak Cetak Photobooth"><span>Dashboard</span></a>
+</style></head><body><header class="topbar"><div class="top"><a class="brand" href="/admin/events"><img src="/logo-day.png" alt="Cetak Cetak Photobooth"><span>Dashboard</span></a>
 <nav>${tab("/admin/events", "Events", "events")}${tab("/admin/photos", "All photos", "photos")}${tab("/admin/looks", "AI looks", "looks")}${tab("/admin/cover", "Start screen", "cover")}${tab(
     "/admin/archive",
     "Archive",
     "archive",
     nArch ? ` <span class="n">${nArch}</span>` : ""
-  )}</nav></div>
+  )}</nav></div></header>
+<div class="wrap">
 ${body}
 </div>
 <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="askT"><div class="box"><h3 id="askT"></h3><p id="askP"></p>
