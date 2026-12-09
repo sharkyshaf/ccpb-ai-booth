@@ -1005,7 +1005,7 @@ ${GRID_CSS}
 ${photos.length ? `<a class="btn" href="/album/${e.albumToken}/zip">Download all photos</a><div class="count">${photos.length} photo${photos.length === 1 ? "" : "s"} · tap a photo to view it large</div>` : `<p class="count">Photos will appear here during the event.</p>`}
 </header>
 <div class="grid">${photos.map((p) => photoCard(p, "album", `/album/${e.albumToken}/thumb/${p.id}`)).join("")}</div>
-<footer>Cetak Cetak Photobooth · cetakcetakphotobooth.com</footer></div>
+<footer>Cetak Cetak Photobooth · <a href="https://cetakcetakphotobooth.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px">cetakcetakphotobooth.com</a></footer></div>
 ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: "" })))}
 </body></html>`;
 }

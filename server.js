@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 42,
+    version: 43,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -337,7 +337,7 @@ ${
     ? mistakeHelp(id, ev)
     : `<div class="mk"><h3>Questions?</h3><p class="help">Please WhatsApp our Admin.</p><a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our Admin</a><div class="code"><span style="white-space:nowrap">+60 11-5423 7298</span> · Photo code <b>${photoCode(id)}</b></div></div>`
 }
-<div class="foot">${rainbowDots()}<p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div>
+<div class="foot">${rainbowDots()}<p>Cetak Cetak Photobooth · <a href="https://cetakcetakphotobooth.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px">cetakcetakphotobooth.com</a></p></div>
 </main>${COUNTDOWN_JS}</body></html>`;
 }
 
@@ -400,7 +400,7 @@ ${MISTAKE_CSS}
       : `<h3>Your privacy matters to us</h3><p>After you've downloaded your photo, you can ask us to delete it. Tap <b>Request deletion</b> and it will be removed from the event album straight away.</p>
 <button class="btn ghost sm" id="reqBtn" type="button">Request deletion</button>`
   }</div>
-<p>Cetak Cetak Photobooth · cetakcetakphotobooth.com</p>
+<p>Cetak Cetak Photobooth · <a href="https://cetakcetakphotobooth.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px">cetakcetakphotobooth.com</a></p>
 <div id="ask" role="alertdialog" aria-modal="true"><div class="box"><h3>Request deletion?</h3>
 <p>Please make sure you've downloaded your photo first. It will be removed from the event album right away.</p>
 <div class="row"><button class="btn ghost" id="no" type="button">Cancel</button><button class="btn red" id="yes" type="button">Yes, request deletion</button></div></div></div>
