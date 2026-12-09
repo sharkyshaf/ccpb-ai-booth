@@ -86,12 +86,15 @@ function listArchived() {
     })
     .sort((a, b) => b.archivedAt - a.archivedAt);
 }
+// Guest deletions: the guest can Undo for this long, then the photo is deleted forever (staff deletions stay until staff delete them).
+export const UNDO_MS = 24 * 3600 * 1000;
 // Move a photo into the archive. reason: "guest" (they asked) or "staff" (Delete button).
 function archivePhoto(id, reason) {
   const src = path.join(PHOTO_DIR, `${id}.jpg`);
   if (!fs.existsSync(src)) return false;
   const meta = readMeta(id);
-  fs.writeFileSync(path.join(DELETED_DIR, `${id}.json`), JSON.stringify({ ...meta, id, archivedAt: new Date().toISOString(), archivedReason: reason }));
+  const foreverAt = reason === "guest" ? { foreverAt: new Date(Date.now() + UNDO_MS).toISOString() } : {};
+  fs.writeFileSync(path.join(DELETED_DIR, `${id}.json`), JSON.stringify({ ...meta, id, archivedAt: new Date().toISOString(), archivedReason: reason, ...foreverAt }));
   fs.renameSync(src, path.join(DELETED_DIR, `${id}.jpg`));
   fs.rmSync(path.join(META_DIR, `${id}.json`), { force: true });
   metaCache.delete(id);
@@ -101,7 +104,7 @@ function archivePhoto(id, reason) {
 function restorePhoto(id) {
   const src = path.join(DELETED_DIR, `${id}.jpg`);
   if (!fs.existsSync(src)) return false;
-  const { archivedAt, archivedReason, deleteRequestedAt, ...meta } = archivedMeta(id);
+  const { archivedAt, archivedReason, deleteRequestedAt, foreverAt, ...meta } = archivedMeta(id);
   fs.writeFileSync(path.join(META_DIR, `${id}.json`), JSON.stringify({ ...meta, id, restoredAt: new Date().toISOString() }));
   fs.renameSync(src, path.join(PHOTO_DIR, `${id}.jpg`));
   fs.rmSync(path.join(DELETED_DIR, `${id}.json`), { force: true });
@@ -181,6 +184,7 @@ figure.sel{box-shadow:0 0 0 3px var(--ink),0 6px 18px rgba(0,0,0,.18)}
 figure.sel .tick{background:var(--ink)} figure.sel .tick svg{opacity:1}
 figure.sel img{opacity:.82}
 body.selecting .open{cursor:pointer}
+.left{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;background:#fff6d6;font-size:12px;font-weight:600;white-space:nowrap}.info .left b,.left b{display:inline;color:#c83935;font-variant-numeric:tabular-nums}
 .archnote{display:inline-flex;align-items:center;gap:6px;margin:4px 0 0;font-size:14px;color:var(--muted);text-decoration:none}
 .archnote:hover{color:var(--ink)}
 #lb{position:fixed;inset:0;background:rgba(29,27,28,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;padding:16px}
@@ -192,6 +196,16 @@ body.selecting .open{cursor:pointer}
 #lb .prev{left:12px} #lb .next{right:12px}
 #lb .close{position:absolute;top:14px;right:16px;background:none;border:0;color:#fff;font-size:30px;cursor:pointer}
 #lb .btn{background:#fff;color:var(--ink);display:inline-flex;align-items:center;gap:6px}`;
+
+// "⏳ 13h 20m left to undo" on guest-deleted photos (then deleted forever)
+function leftLabel(ms) {
+  const m = Math.max(0, Math.ceil(ms / 60000)), h = Math.floor(m / 60);
+  return h ? `${h}h ${m % 60}m` : `${m}m`;
+}
+const foreverLine = (p) =>
+  p.reason === "guest" && p.foreverAt
+    ? `<div class="left" title="Deleted forever ${escapeHtml(`${dayLabel(new Date(p.foreverAt))}, ${timeLabel(new Date(p.foreverAt))}`)}">⏳ <b>${leftLabel(new Date(p.foreverAt) - Date.now())}</b> left to undo</div>`
+    : "";
 
 // One photo card.
 // mode: "photos" (All photos – shows the event), "event", "archive", "album" (public – download only, no select)
@@ -207,7 +221,7 @@ function photoCard(p, mode, thumbUrl) {
     const why = p.reason === "guest" ? `<span class="chip guest">Guest asked to delete</span>` : `<span class="chip">Deleted by staff</span>`;
     return `<figure data-id="${p.id}">${tick}${img}<div class="info"><b>${title}</b>
 <div class="sub">Taken ${escapeHtml(`${timeLabel(p.date)}, ${dayLabel(p.date)}`)}${p.eventName ? `<br>${escapeHtml(p.eventName)}` : ""}</div>
-<div class="sub">Archived ${escapeHtml(`${dayLabel(p.archivedAt)}, ${timeLabel(p.archivedAt)}`)}</div><div class="sub">Photo code <b>${p.id.slice(0, 6)}</b></div>${why}</div>
+<div class="sub">Archived ${escapeHtml(`${dayLabel(p.archivedAt)}, ${timeLabel(p.archivedAt)}`)}</div><div class="sub">Photo code <b>${p.id.slice(0, 6)}</b></div>${why}${foreverLine(p)}</div>
 <div class="acts">${dl(`/admin/archive/photo/${p.id}.jpg`)}${act("green restore", ICON.restore, "Restore")}${act("red forever", ICON.trash, "Delete forever")}</div></figure>`;
   }
   const sub = [timeLabel(p.date), p.people ? peopleLabel(p.people) : ""].filter(Boolean).join(" · ");
@@ -324,9 +338,10 @@ function archivePage(req) {
     )}
 <div class="note">Photos deleted by staff, or removed because the guest pressed <b>Request deletion</b> on their QR page. They are hidden everywhere (dashboard, album, guest link) but kept here in case of a mistake.<br>
 <b>Restore</b> puts a photo back in its event and album. <b>Delete forever</b> removes it completely. Tick the circle on a photo to choose several at once.<br>
+Photos a guest deleted can be undone by the guest (or restored by you) for <b>24 hours</b> – the yellow label shows the time left. After that they are deleted forever. Photos deleted by staff stay until you delete them.<br>
 A guest who WhatsApps you sends a <b>photo code</b> – press Ctrl+F (Cmd+F on Mac) and type it to find their photo.</div>
 ${list.length ? `<div class="grid">${list.map((p) => photoCard(p, "archive", `/admin/archive/thumb/${p.id}`)).join("")}</div>` : `<p class="empty muted">The Archive is empty.</p>`}
-${viewerBlock(list.map((p) => ({ src: `/admin/archive/photo/${p.id}.jpg`, id: p.id, caption: `${p.reason === "guest" ? "Guest asked to delete" : "Deleted by staff"} · archived ${when(p.archivedAt)}` })))}
+${viewerBlock(list.map((p) => ({ src: `/admin/archive/photo/${p.id}.jpg`, id: p.id, caption: `${p.reason === "guest" ? "Guest asked to delete" : "Deleted by staff"} · archived ${when(p.archivedAt)}${p.reason === "guest" && p.foreverAt ? ` · ${leftLabel(new Date(p.foreverAt) - Date.now())} left to undo` : ""}` })))}
 ${selectBar([{ id: "bRestore", label: "Restore selected" }, { id: "bForever", label: "Delete forever", danger: true }])}
 <script>
 document.querySelectorAll('.restore').forEach(b => b.onclick = async () => {
@@ -1341,6 +1356,21 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     res.status(401).send("Password needed.");
   });
   for (const p of listPhotos()) if (p.deleteRequestedAt) archivePhoto(p.id, "guest");
+  // Older guest deletions (before the 24h undo) get 24h from now, then everything past its time is deleted forever.
+  for (const p of listArchived()) {
+    if (p.reason !== "guest" || p.foreverAt) continue;
+    const meta = archivedMeta(p.id);
+    fs.writeFileSync(path.join(DELETED_DIR, `${p.id}.json`), JSON.stringify({ ...meta, id: p.id, archivedReason: "guest", foreverAt: new Date(Date.now() + UNDO_MS).toISOString() }));
+  }
+  const sweep = () => {
+    try {
+      for (const p of listArchived()) if (p.reason === "guest" && p.foreverAt && new Date(p.foreverAt) <= Date.now()) deleteForever(p.id);
+    } catch (e) {
+      console.error("[archive] sweep failed", e);
+    }
+  };
+  sweep();
+  setInterval(sweep, 5 * 60 * 1000).unref();
 
   app.use("/admin", (req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -1660,6 +1690,20 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
     if (id && fs.existsSync(path.join(DELETED_DIR, `${id}.jpg`))) return res.json({ ok: true }); // already done
     if (!id || !archivePhoto(id, "guest")) return res.status(404).json({ error: "Photo not found." });
+    res.json({ ok: true, until: archivedMeta(id).foreverAt });
+  });
+
+  // Guest presses Undo within 24h (anyone with the photo link / code can).
+  app.post("/api/photos/:id/undo-delete", (req, res) => {
+    if (!req.is("application/json")) return res.status(415).json({ error: "Not allowed." });
+    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+    if (id && fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) return res.json({ ok: true }); // already back
+    const meta = id ? archivedMeta(id) : {};
+    if (!id || !fs.existsSync(path.join(DELETED_DIR, `${id}.jpg`))) return res.status(410).json({ error: "This photo has been deleted forever." });
+    if (meta.archivedReason !== "guest") return res.status(403).json({ error: "Please WhatsApp our Admin to bring this photo back." });
+    if (!meta.foreverAt || new Date(meta.foreverAt) <= Date.now()) return res.status(410).json({ error: "The 24 hours to undo have passed." });
+    restorePhoto(id);
+    console.log(`[archive] photo ${id} brought back by the guest (undo)`);
     res.json({ ok: true });
   });
 

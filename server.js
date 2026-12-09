@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 48,
+    version: 49,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -265,14 +265,55 @@ const eventBox = (ev) =>
     : "";
 
 // "Removed it by mistake?" – while the event is on: printing station or WhatsApp. After it ends: WhatsApp only.
-const mistakeHelp = (id, ev) => {
+// Undo box: until = ISO time it's deleted forever (or "__UNTIL__", filled in by the page after the guest presses Request deletion).
+const undoBox = (id, until) => `<div class="ub" data-id="${id}" data-until="${until ? escapeHtml(String(until)) : ""}">
+<div class="ulive"><p class="help">Tap <b>Undo</b> to bring it back.<br>After 24 hours it's deleted forever.</p>
+<span class="udn"></span>
+<button class="undo" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg> Undo – bring my photo back</button>
+<p class="uerr" hidden></p></div>
+<p class="help ugone" hidden><b>This photo has been deleted forever.</b><br>We're sorry, it can't be brought back.</p></div>`;
+const UNDO_CSS = `
+.ub .udn{display:block;width:max-content;margin:12px auto 0;padding:8px 16px;border-radius:999px;background:#fff6d6;color:#1d1b1c;font-size:14px;font-weight:600}
+.ub .udn b{font-variant-numeric:tabular-nums;color:${BRAND.booth}}
+.undo{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:14px 0 0;padding:13px;border:0;border-radius:999px;background:#1d1b1c;color:#fff;font:700 15px "Montserrat",system-ui,sans-serif;cursor:pointer}
+.undo:disabled{opacity:.6}
+.uerr{color:${BRAND.booth};font-size:13px;font-weight:600;margin:8px 0 0}
+.mk .need{margin-top:22px;padding-top:18px;border-top:1px solid #eee}`;
+const UNDO_JS = `<script>
+(function(){
+  var p = function(n){ return (n < 10 ? '0' : '') + n; };
+  function tick(){
+    document.querySelectorAll('.ub').forEach(function(ub){
+      var until = Date.parse(ub.dataset.until); if (!until) return;
+      var left = until - Date.now();
+      if (left <= 0){ ub.querySelector('.ulive').hidden = true; ub.querySelector('.ugone').hidden = false; return; }
+      var s = Math.floor(left / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+      ub.querySelector('.udn').innerHTML = '⏳ Deleted forever in <b>' + (h ? h + 'h ' + p(m) + 'm ' + p(sec) + 's' : m ? m + 'm ' + p(sec) + 's' : sec + 's') + '</b>';
+    });
+  }
+  tick(); setInterval(tick, 1000);
+  document.addEventListener('click', async function(e){
+    var b = e.target.closest('.undo'); if (!b) return;
+    var ub = b.closest('.ub'), err = ub.querySelector('.uerr');
+    b.disabled = true; b.lastChild.textContent = ' Bringing it back…'; err.hidden = true;
+    try {
+      var r = await fetch('/api/photos/' + ub.dataset.id + '/undo-delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      var d = await r.json().catch(function(){ return {}; });
+      if (!r.ok) throw new Error(d.error || 'Something went wrong. Please try again.');
+      location.replace('/p/' + ub.dataset.id + '?back=' + Date.now());
+    } catch (x) { b.disabled = false; b.lastChild.textContent = ' Undo – bring my photo back'; err.textContent = x.message; err.hidden = false; }
+  });
+})();
+</script>`;
+const mistakeHelp = (id, ev, until) => {
   // Both texts are on the page; the countdown script swaps to "ended" when the time runs out.
   const ended = ev ? `<span class="ended"><b>The event has ended</b> (${escapeHtml(ev.endTime)}).<br>Please WhatsApp our Admin.</span>` : "";
   const how = ev
     ? `<span class="live"${ev.open ? "" : " hidden"}>Our crew at the printing station can help until <b>${escapeHtml(ev.endTime)}</b>.
 <span class="cdn" data-end="${ev.endMs}"></span>Or WhatsApp our Admin.</span>${ev.open ? ended.replace('class="ended"', 'class="ended" hidden') : ended}`
     : `Please WhatsApp our Admin, or visit our printing station if the booth is still running.`;
-  return `<div class="mk"><h3>Removed it by mistake?</h3><p class="help">${how}</p>
+  return `<div class="mk"><h3>Removed it by mistake?</h3>${undoBox(id, until)}
+<div class="need"><h3 style="margin-top:0">Need help?</h3><p class="help">${how}</p></div>
 <a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our Admin</a>
 <div class="code">${phoneB.replace('<b ', '<span ').replace('</b>', '</span>')} · Photo code <b>${photoCode(id)}</b></div></div>`;
 };
@@ -292,7 +333,7 @@ const MISTAKE_CSS = `
 .rd{display:flex;gap:6px;justify-content:center}.rd i{width:7px;height:7px;border-radius:50%;display:block}
 .cdn{display:block;width:max-content;margin:10px auto;padding:8px 16px;border-radius:999px;background:#fff6d6;color:#1d1b1c;font-size:14px;font-weight:600}
 .cdn b{font-variant-numeric:tabular-nums;color:${BRAND.booth}}
-[hidden]{display:none!important}`;
+[hidden]{display:none!important}${UNDO_CSS}`;
 // Ticks every second: "Closes in 1h 23m 45s". When it reaches 0, shows "The event has ended".
 const COUNTDOWN_JS = `<script>
 setInterval(function tick(){
@@ -306,7 +347,7 @@ setInterval(function tick(){
 }(), 1000);
 </script>`;
 
-function removedPage(id, byGuest, ev) {
+function removedPage(id, byGuest, ev, until, gone = false) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
@@ -336,17 +377,17 @@ h1{font-size:22px;font-weight:700;line-height:1.3;margin:0}
 ${MISTAKE_CSS}
 </style></head><body><main class="card">
 <img class="logo" src="/logo-day.png" alt="Cetak Cetak Photobooth">
-<div class="ok">${GICON.check}</div>
-<h1>${byGuest ? "We have removed the photo based on your request" : "This photo has been removed"}</h1>
-<p class="sub">It's no longer in the event album.</p>
+${gone ? "<div style=\"height:18px\"></div>" : `<div class="ok">${GICON.check}</div>`}
+<h1>${gone ? "This photo is no longer available" : byGuest ? "We have removed the photo based on your request" : "This photo has been removed"}</h1>
+<p class="sub">${gone ? "It may have been deleted forever after a deletion request." : "It's no longer in the event album."}</p>
 ${eventBox(ev)}
 ${
   byGuest
-    ? mistakeHelp(id, ev)
+    ? mistakeHelp(id, ev, until)
     : `<div class="mk"><h3>Questions?</h3><p class="help">Please WhatsApp our Admin.</p><a class="wa" href="${whatsappLink(id, ev)}" target="_blank" rel="noopener">${GICON.chat} WhatsApp our Admin</a><div class="code"><span style="white-space:nowrap">+60 11-5423 7298</span> · Photo code <b>${photoCode(id)}</b></div></div>`
 }
 <div class="foot">${rainbowDots()}<p>Cetak Cetak Photobooth · <a href="https://cetakcetakphotobooth.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px">cetakcetakphotobooth.com</a></p></div>
-</main>${COUNTDOWN_JS}</body></html>`;
+</main>${COUNTDOWN_JS}${UNDO_JS}</body></html>`;
 }
 
 app.get("/p/:id", (req, res) => {
@@ -359,9 +400,10 @@ app.get("/p/:id", (req, res) => {
         meta = JSON.parse(fs.readFileSync(path.join(DELETED_DIR, `${id}.json`), "utf8"));
       } catch {}
       res.set("Cache-Control", "no-store");
-      return res.status(410).send(removedPage(id, meta.archivedReason !== "staff", photoEvent(meta)));
+      return res.status(410).send(removedPage(id, meta.archivedReason !== "staff", photoEvent(meta), meta.foreverAt));
     }
-    return res.status(404).send("Photo not found.");
+    res.set("Cache-Control", "no-store");
+    return res.status(404).send(removedPage(id, false, null, null, true));
   }
   let albumLink = "";
   let deleteRequested = false;
@@ -437,12 +479,13 @@ document.getElementById('yes').onclick = async () => {
   try{
     const r = await fetch('/api/photos/${id}/request-delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (!r.ok) throw new Error();
+    const d = await r.json().catch(() => ({}));
     ask.classList.remove('on');
-    document.getElementById('privacy').innerHTML = ${JSON.stringify(`<h3>Photo removed ✓</h3><p class="done">We have removed the photo based on your request.</p>${mistakeHelp(id, photoEv)}`).replace(/</g, "\\u003c")};
+    document.getElementById('privacy').innerHTML = ${JSON.stringify(`<h3>Photo removed ✓</h3><p class="done">We have removed the photo based on your request.</p>${mistakeHelp(id, photoEv, "__UNTIL__")}`).replace(/</g, "\\u003c")}.replace('__UNTIL__', d.until || new Date(Date.now() + 864e5).toISOString());
     document.querySelectorAll('a.btn.line').forEach(a => a.remove()); // album link
   }catch(e){ yes.disabled = false; yes.textContent = 'Try again'; }
 };
-</script>${COUNTDOWN_JS}</body></html>`);
+</script>${COUNTDOWN_JS}${UNDO_JS}</body></html>`);
 });
 
 // ---------- Staff dashboard (/admin) – see admin.js ----------
