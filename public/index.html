@@ -186,7 +186,9 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 // Load the looks + event cover. Called at start-up and every time the booth returns to the
 // start screen, so changes made in the dashboard appear from the next guest without a reload.
 // Opened with an event's own link (e.g. /MAS27)? Then this booth always uses that event.
-const EVENT_CODE = (/^\/([A-Za-z0-9]{3,12})\/?$/.exec(location.pathname) || [])[1] || '';
+// /setup and /setup/<CODE> = staff unlocking a Roam (PIN screen), then on to the booth
+const SETUP = /^\/setup(\/|$)/i.test(location.pathname);
+const EVENT_CODE = SETUP ? '' : (/^\/([A-Za-z0-9]{3,12})\/?$/.exec(location.pathname) || [])[1] || '';
 async function loadBooth(){
   const r = await fetch('/api/themes' + (EVENT_CODE ? '?event=' + encodeURIComponent(EVENT_CODE) : ''), { cache: 'no-store' }); const d = await r.json();
   state.themes = d.themes;
@@ -235,6 +237,7 @@ async function init(){
   try{
     const d = await loadBooth();
     if (d.locked) showLock();
+    else if (SETUP) return location.replace('/' + (location.pathname.split('/')[2] || ''));
   }catch(e){ showError('Cannot reach the booth server. Check the internet connection.'); }
   keepAwake();
 }
@@ -370,7 +373,9 @@ async function unlock(){
     const r = await fetch('/api/unlock', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pin }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return showLock(d.error || 'Wrong PIN. Please try again.');
-    pin = ''; go('s-start');
+    pin = '';
+    if (SETUP) return location.replace('/' + (location.pathname.split('/')[2] || ''));
+    go('s-start');
   }catch(e){ showLock('Cannot reach the booth server. Check the internet connection.'); }
 }
 

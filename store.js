@@ -92,7 +92,7 @@ export const saveEvents = (events) => writeJsonSafely(EVENTS_FILE, events);
 export const newEventId = () => crypto.randomBytes(4).toString("hex");
 // Booth codes: the short part of the event's booth link, e.g. ai.cetakcetakphotobooth.com/MAS27
 // Words the site already uses can't be codes.
-export const RESERVED_CODES = new Set(["ADMIN", "ALBUM", "API", "P", "PHOTOS", "COVER", "INDEX", "MANIFEST", "LOGO", "FAVICON", "ROBOTS", "HEALTH"]);
+export const RESERVED_CODES = new Set(["ADMIN", "ALBUM", "API", "P", "PHOTOS", "COVER", "INDEX", "MANIFEST", "LOGO", "FAVICON", "ROBOTS", "HEALTH", "SETUP", "BOOTH"]);
 export const CODE_RE = /^[A-Z0-9]{3,12}$/;
 export const cleanCode = (v) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 export function newEventCode(name, events = []) {

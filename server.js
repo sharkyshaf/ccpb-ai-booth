@@ -57,7 +57,20 @@ STRICT RULES:
 const app = express();
 app.set("trust proxy", 1); // Railway sits in front of us: use its https address in QR links, and the real guest IP
 app.use(express.json({ limit: "15mb" }));
-app.use(express.static(path.join(__dirname, "public")));
+// Booth pages are for our Roams only. A phone that isn't unlocked (no booth cookie) is sent to our main website.
+// Staff unlock a Roam once at /setup (or /setup/<CODE> to land on that event's booth) with BOOTH_PIN.
+// Needs BOOTH_PIN set in Railway – without it the booth stays open to anyone, as before.
+const MAIN_SITE = "https://cetakcetakphotobooth.com";
+const boothPage = (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+};
+app.get(["/", "/index.html"], (req, res) => {
+  if (!boothUnlocked(req)) return res.redirect(302, MAIN_SITE);
+  boothPage(req, res);
+});
+app.get(["/setup", "/setup/:code"], boothPage);
+app.use(express.static(path.join(__dirname, "public"), { index: false }));
 app.get("/favicon.ico", (req, res) => res.type("png").sendFile(path.join(__dirname, "public", "favicon-32.png"), { maxAge: "7d" }));
 app.use("/photos", express.static(PHOTO_DIR, { maxAge: "7d" }));
 app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true })); // event cover photos (new name each upload)
@@ -65,7 +78,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 52,
+    version: 53,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -520,6 +533,7 @@ mountAdmin(app, { adminPassword: ADMIN_PASSWORD, baseRules: BASE_RULES, publicUr
 app.get("/:code", (req, res, next) => {
   const code = cleanCode(req.params.code);
   if (!CODE_RE.test(code) || RESERVED_CODES.has(code) || code !== req.params.code.toUpperCase()) return next();
+  if (!boothUnlocked(req)) return res.redirect(302, MAIN_SITE);
   if (!eventByCode(code)) return res.status(404).send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><body style="font-family:Montserrat,sans-serif;background:#E7E6E7;text-align:center;padding:60px 20px"><h2>No event with code ${escapeHtml(code)}</h2><p>Check the booth link in the dashboard (Events → the event → Booth).</p><p><a href="/">Open the booth without an event</a></p></body>`);
   res.set("Cache-Control", "no-store");
   res.sendFile(path.join(__dirname, "public", "index.html"));
