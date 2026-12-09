@@ -53,6 +53,8 @@
   /* Event cover (start screen) – set from the dashboard */
   #s-start{background:var(--bg) center/cover no-repeat;justify-content:flex-end;padding-bottom:14vh;cursor:pointer}
   #s-start .shade{position:absolute;inset:0;pointer-events:none}
+  #s-start .bgvid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;transition:opacity .6s}
+  #s-start .bgvid.on{opacity:1}
   #s-start .cover-txt{position:relative;display:flex;flex-direction:column;align-items:center}
   #s-start #coverTitle{white-space:pre-line}
   #s-start:not(.has-img){justify-content:center;padding-bottom:5vh}
@@ -93,6 +95,7 @@
 
 <!-- 1. Start -->
 <section class="screen active dark" id="s-start" onclick="go('s-theme')">
+  <video class="bgvid" id="bgvid" muted loop playsinline autoplay preload="auto" disablepictureinpicture></video>
   <img class="logo day" src="/logo-day.png" alt="Cetak Cetak Photobooth"><img class="logo night" src="/logo-night.png" alt="Cetak Cetak Photobooth">
   <div class="shade"></div>
   <div class="cover-txt">
@@ -174,8 +177,21 @@ async function loadBooth(){
   applyCover(d.cover || {});
   return d;
 }
-let coverUrl = null;
+let coverUrl = null, videoUrl = null;
+const bgvid = document.getElementById('bgvid');
+// Start-screen video: shown once it can play (photo stays underneath until then). Only plays while the start screen is on.
+bgvid.addEventListener('playing', () => { if (videoUrl) bgvid.classList.add('on'); });
+function syncVideo(){
+  const onStart = document.getElementById('s-start').classList.contains('active');
+  if (videoUrl && onStart) bgvid.play().catch(() => {}); else bgvid.pause();
+}
 function applyCover(c){
+  if ((c.videoUrl || null) !== videoUrl){
+    videoUrl = c.videoUrl || null; bgvid.classList.remove('on');
+    if (videoUrl){ bgvid.src = videoUrl; } else { bgvid.removeAttribute('src'); bgvid.load(); }
+  }
+  document.getElementById('s-start').classList.toggle('has-vid', !!videoUrl);
+  syncVideo();
   const s = document.getElementById('s-start');
   document.getElementById('coverTop').textContent = c.topLine || '';
   document.getElementById('coverTitle').textContent = c.title || 'AI Portrait\nStudio';
@@ -184,11 +200,12 @@ function applyCover(c){
   s.classList.toggle('light', c.textStyle === 'light'); s.classList.toggle('dark', c.textStyle !== 'light');
   if (c.imageUrl !== coverUrl){
     coverUrl = c.imageUrl;
-    if (!coverUrl){ s.style.backgroundImage = ''; s.classList.remove('has-img'); return; }
+    if (!coverUrl){ s.style.backgroundImage = ''; s.classList.toggle('has-img', !!videoUrl); return; }
     const img = new Image(); // load first, then swap, so the screen never flashes empty
     img.onload = () => { if (coverUrl === c.imageUrl){ s.style.backgroundImage = `url('${coverUrl}')`; s.classList.add('has-img'); } };
     img.src = coverUrl;
   }
+  if (videoUrl) s.classList.add('has-img'); else if (!coverUrl) s.classList.remove('has-img');
 }
 
 async function init(){
@@ -201,6 +218,7 @@ async function init(){
 
 function go(id){
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+  syncVideo();
   resetIdle(id);
 }
 

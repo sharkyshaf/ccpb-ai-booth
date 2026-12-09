@@ -64,7 +64,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 29,
+    version: 30,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -137,7 +137,7 @@ app.get("/api/themes", (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({
     themes,
-    cover: { ...coverText, imageUrl: image ? `/cover/${image}` : null },
+    cover: { ...coverText, imageUrl: image ? `/cover/${image}` : null, videoUrl: coverText.video ? `/cover/${coverText.video}` : null },
     event: ev ? { name: ev.name, code: ev.code, fixed: !!(code && ev.code === cleanCode(code)) } : null,
     codeNotFound: !!code && !eventByCode(code),
     demoMode: DEMO_MODE,

@@ -570,6 +570,11 @@ const COVER_CSS = `
 @media (max-width:760px){.cvcols{grid-template-columns:1fr}}
 .preview{position:relative;width:100%;max-width:300px;aspect-ratio:9/16;border-radius:18px;overflow:hidden;background:#E7E6E7 center/cover no-repeat;box-shadow:0 10px 30px rgba(0,0,0,.15);margin:0 auto}
 .preview .shade{position:absolute;inset:0}
+.preview video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.preview video:not([src]){display:none}
+.cvhint{font-size:12px;color:var(--muted);margin:6px 0 0}
+.cvbar{height:6px;border-radius:3px;background:#efeeef;overflow:hidden;margin-top:8px;display:none}
+.cvbar i{display:block;height:100%;width:0;background:var(--ink);transition:width .2s}
 .preview .txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:0 18px 16%;text-align:center}
 .preview .eb{letter-spacing:.3em;text-transform:uppercase;font-size:9px;opacity:.75;margin-bottom:6px}
 .preview .ti{font-weight:600;font-size:32px;line-height:1.05;white-space:pre-line}
@@ -588,13 +593,18 @@ const COVER_CSS = `
 
 function coverEditor(c, saveUrl) {
   const imgUrl = c.image ? `/cover/${c.image}` : "";
+  const vidUrl = c.video ? `/cover/${c.video}` : "";
   return `<div class="cvcols">
-<div><div id="cv-pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
-<div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><div class="txt"><div class="eb" id="cv-pvTop"></div><div class="ti" id="cv-pvTitle"></div><div class="tg" id="cv-pvTag"></div><div class="bt" id="cv-pvBtn"></div></div></div>
+<div><div id="cv-pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl || vidUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
+<video id="cv-vid" muted loop playsinline autoplay ${vidUrl ? `src="${vidUrl}"` : ""}></video><div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><div class="txt"><div class="eb" id="cv-pvTop"></div><div class="ti" id="cv-pvTitle"></div><div class="tg" id="cv-pvTag"></div><div class="bt" id="cv-pvBtn"></div></div></div>
 <p class="muted" style="text-align:center">Preview (the Roam screen)</p></div>
 <div>
 <label>Background photo <small>– portrait works best, e.g. 1080×1920 or bigger</small></label>
 <div class="cvfile"><input type="file" id="cv-file" accept="image/*"><button class="btn ghost sm" id="cv-remove" type="button" ${imgUrl ? "" : "hidden"}>Remove photo</button></div>
+<label>Background video <small>– optional, MP4, plays on repeat with no sound</small></label>
+<div class="cvfile"><input type="file" id="cv-vfile" accept="video/mp4,video/webm"><button class="btn ghost sm" id="cv-vremove" type="button" ${vidUrl ? "" : "hidden"}>Remove video</button></div>
+<div class="cvbar" id="cv-vbar"><i></i></div>
+<p class="cvhint">Best: portrait 1080×1920, 10–30 seconds, under ${VIDEO_MAX_MB} MB. If there's a video, it plays instead of the photo (the photo shows while the video loads).</p>
 <label for="cv-topLine">Small line at the top <small>– e.g. client or event name</small></label><input type="text" id="cv-topLine" maxlength="60">
 <label for="cv-title">Big title <small>– press Enter for a second line</small></label><textarea id="cv-title" maxlength="80" style="min-height:70px"></textarea>
 <label for="cv-tagline">Tagline <small>– e.g. "Aiman &amp; Sofea · 12.12.2026"</small></label><input type="text" id="cv-tagline" maxlength="100">
@@ -608,7 +618,8 @@ function coverEditor(c, saveUrl) {
 (function(){
 const saved = ${jsonForScript(c)}, defaults = ${jsonForScript(DEFAULT_COVER)};
 const $ = (id) => document.getElementById('cv-' + id), pv = $('pv');
-let newImage = null, removeImage = false;
+let newImage = null, removeImage = false, newVideo = null, removeVideo = false, uploading = false;
+const vid = $('vid');
 function fill(c){ $('topLine').value = c.topLine; $('title').value = c.title; $('tagline').value = c.tagline; $('buttonText').value = c.buttonText;
   document.querySelector('input[name=cv-ts][value=' + (c.textStyle === 'light' ? 'light' : 'dark') + ']').checked = true; draw(); }
 function style(){ return document.querySelector('input[name=cv-ts]:checked').value; }
@@ -632,15 +643,40 @@ $('file').addEventListener('change', async () => {
     $('msg').className = 'msg'; $('msg').textContent = 'Photo ready – press Save start screen.';
   }catch(e){ $('msg').className = 'msg bad'; $('msg').textContent = 'Could not read that photo. Try a JPG or PNG.'; }
 });
-$('remove').onclick = () => { newImage = null; removeImage = true; $('file').value = ''; pv.style.backgroundImage = ''; pv.classList.remove('has-img'); $('remove').hidden = true;
+$('remove').onclick = () => { newImage = null; removeImage = true; $('file').value = ''; pv.style.backgroundImage = ''; if (!vid.getAttribute('src')) pv.classList.remove('has-img'); $('remove').hidden = true;
   $('msg').className = 'msg'; $('msg').textContent = 'Photo will be removed – press Save start screen.'; };
+// Video: uploaded straight away (with a progress bar), then saved with the rest when staff press Save.
+$('vfile').addEventListener('change', () => {
+  const f = $('vfile').files[0]; if (!f) return;
+  const bad = (t) => { $('msg').className = 'msg bad'; $('msg').textContent = t; $('vfile').value = ''; };
+  if (!['video/mp4', 'video/webm'].includes(f.type)) return bad('Please pick an MP4 video. (iPhone .MOV: export or convert it to MP4 first.)');
+  if (f.size > ${VIDEO_MAX_MB} * 1024 * 1024) return bad('That video is ' + Math.round(f.size / 1048576) + ' MB. Please keep it under ${VIDEO_MAX_MB} MB.');
+  const bar = $('vbar'), x = new XMLHttpRequest();
+  uploading = true; $('save').disabled = true; bar.style.display = 'block'; bar.firstChild.style.width = '0';
+  $('msg').className = 'msg'; $('msg').textContent = 'Uploading video…';
+  x.upload.onprogress = (e) => { if (e.lengthComputable){ const pc = Math.round(e.loaded / e.total * 100); bar.firstChild.style.width = pc + '%'; $('msg').textContent = 'Uploading video… ' + pc + '%'; } };
+  x.onload = () => {
+    uploading = false; $('save').disabled = false; bar.style.display = 'none';
+    let d = {}; try{ d = JSON.parse(x.responseText); }catch(e){}
+    if (x.status !== 200) return bad(d.error || 'Upload failed (' + x.status + ').');
+    newVideo = d.file; removeVideo = false; vid.src = d.url; vid.play().catch(() => {});
+    pv.classList.add('has-img'); $('vremove').hidden = false;
+    $('msg').className = 'msg'; $('msg').textContent = 'Video ready – press Save start screen.';
+  };
+  x.onerror = () => { uploading = false; $('save').disabled = false; bar.style.display = 'none'; bad('Upload failed. Check the internet and try again.'); };
+  x.open('POST', '/admin/api/upload-video'); x.setRequestHeader('Content-Type', f.type); x.send(f);
+});
+$('vremove').onclick = () => { newVideo = null; removeVideo = true; $('vfile').value = ''; vid.removeAttribute('src'); vid.load(); $('vremove').hidden = true;
+  if (!pv.style.backgroundImage) pv.classList.remove('has-img');
+  $('msg').className = 'msg'; $('msg').textContent = 'Video will be removed – press Save start screen.'; };
 $('reset').onclick = () => fill({ ...defaults, textStyle: style() });
 $('save').onclick = async () => {
+  if (uploading) return;
   $('save').disabled = true;
   try{
     await send(${jsonForScript(saveUrl)}, { topLine: $('topLine').value, title: $('title').value, tagline: $('tagline').value,
-      buttonText: $('buttonText').value, textStyle: style(), image: newImage || undefined, removeImage }, $('msg'));
-    newImage = null; removeImage = false; $('file').value = '';
+      buttonText: $('buttonText').value, textStyle: style(), image: newImage || undefined, removeImage, video: newVideo || undefined, removeVideo }, $('msg'));
+    newImage = null; removeImage = false; newVideo = null; removeVideo = false; $('file').value = ''; $('vfile').value = '';
   }catch(e){} finally{ $('save').disabled = false; }
 };
 fill(saved);
@@ -972,13 +1008,25 @@ async function buildCover(b, old) {
   } else if (b.removeImage) {
     cover.image = null;
   }
+  // Background video: already uploaded by /admin/api/upload-video, here we only point to it.
+  if (typeof b.video === "string" && VIDEO_NAME.test(b.video) && fs.existsSync(path.join(ASSET_DIR, b.video))) cover.video = b.video;
+  else if (b.removeVideo) cover.video = null;
   return cover;
 }
+const VIDEO_NAME = /^video-\d+-[a-f0-9]{6}\.(mp4|webm)$/;
+const VIDEO_MAX_MB = 60;
 
 // Delete cover photos nothing uses any more (default cover + every event's cover are kept).
+// Videos uploaded but never saved are removed after a day.
 function tidyCovers() {
-  const keep = new Set([loadSettings().cover.image, ...loadEvents().map((e) => e.cover?.image)].filter(Boolean));
-  for (const f of fs.readdirSync(ASSET_DIR)) if (f.startsWith("cover-") && !keep.has(f)) fs.rmSync(path.join(ASSET_DIR, f), { force: true });
+  const covers = [loadSettings().cover, ...loadEvents().map((e) => e.cover || {})];
+  const keep = new Set(covers.flatMap((c) => [c.image, c.video]).filter(Boolean));
+  for (const f of fs.readdirSync(ASSET_DIR)) {
+    if (keep.has(f)) continue;
+    const full = path.join(ASSET_DIR, f);
+    if (f.startsWith("cover-")) fs.rmSync(full, { force: true });
+    else if (f.startsWith("video-") && Date.now() - fs.statSync(full).mtimeMs > 24 * 3600e3) fs.rmSync(full, { force: true });
+  }
 }
 
 // Only accept saves sent by our own dashboard page (blocks other websites from posting with your login).
@@ -1143,6 +1191,46 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
       console.error("[admin] event cover save failed:", err.message);
       res.status(400).json({ error: "Could not save that photo. Try a different JPG or PNG." });
     }
+  });
+
+  // Upload a start-screen video (MP4 / WebM). Streamed straight to disk, so big files don't fill the memory.
+  // Returns the file name; the cover is only changed when staff press "Save start screen".
+  app.post("/admin/api/upload-video", (req, res) => {
+    const origin = req.get("origin");
+    if (origin && origin !== `${req.protocol}://${req.get("host")}`) return res.status(403).json({ error: "Not allowed." });
+    const ext = req.is("video/mp4") ? "mp4" : req.is("video/webm") ? "webm" : null;
+    if (!ext) return res.status(415).json({ error: "Please use an MP4 video (or WebM)." });
+    if (Number(req.get("content-length") || 0) > VIDEO_MAX_MB * 1024 * 1024) return res.status(413).json({ error: `That video is too big. Please keep it under ${VIDEO_MAX_MB} MB.` });
+    const name = `video-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.${ext}`;
+    const full = path.join(ASSET_DIR, name);
+    const out = fs.createWriteStream(full);
+    let size = 0, failed = false;
+    const fail = (status, error) => {
+      if (failed) return;
+      failed = true;
+      out.destroy();
+      fs.rmSync(full, { force: true });
+      if (!res.headersSent) res.status(status).json({ error });
+    };
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > VIDEO_MAX_MB * 1024 * 1024) { fail(413, `That video is too big. Please keep it under ${VIDEO_MAX_MB} MB.`); req.destroy(); }
+    });
+    req.on("aborted", () => fail(400, "Upload stopped."));
+    req.pipe(out);
+    out.on("error", () => fail(500, "Could not save the video."));
+    out.on("finish", () => {
+      if (failed) return;
+      // Check it really is a video file: MP4 has "ftyp" at byte 4, WebM starts with 1A 45 DF A3.
+      const head = Buffer.alloc(12);
+      const fd = fs.openSync(full, "r");
+      fs.readSync(fd, head, 0, 12, 0);
+      fs.closeSync(fd);
+      const ok = ext === "mp4" ? head.toString("latin1", 4, 8) === "ftyp" : head.readUInt32BE(0) === 0x1a45dfa3;
+      if (!ok) return fail(415, "That file doesn't look like a video. Export it as MP4 and try again.");
+      console.log(`[admin] start-screen video uploaded: ${name} (${Math.round(size / 1e5) / 10} MB)`);
+      res.json({ ok: true, file: name, url: `/cover/${name}` });
+    });
   });
 
   // Put photos from the event day that aren't in any event into this event
