@@ -207,7 +207,7 @@ function photoCard(p, mode, thumbUrl) {
     const why = p.reason === "guest" ? `<span class="chip guest">Guest asked to delete</span>` : `<span class="chip">Deleted by staff</span>`;
     return `<figure data-id="${p.id}">${tick}${img}<div class="info"><b>${title}</b>
 <div class="sub">Taken ${escapeHtml(`${timeLabel(p.date)}, ${dayLabel(p.date)}`)}${p.eventName ? `<br>${escapeHtml(p.eventName)}` : ""}</div>
-<div class="sub">Archived ${escapeHtml(`${dayLabel(p.archivedAt)}, ${timeLabel(p.archivedAt)}`)}</div>${why}</div>
+<div class="sub">Archived ${escapeHtml(`${dayLabel(p.archivedAt)}, ${timeLabel(p.archivedAt)}`)}</div><div class="sub">Photo code <b>${p.id.slice(0, 6)}</b></div>${why}</div>
 <div class="acts">${dl(`/admin/archive/photo/${p.id}.jpg`)}${act("green restore", ICON.restore, "Restore")}${act("red forever", ICON.trash, "Delete forever")}</div></figure>`;
   }
   const sub = [timeLabel(p.date), p.people ? peopleLabel(p.people) : ""].filter(Boolean).join(" · ");
@@ -323,7 +323,8 @@ function archivePage(req) {
       ev ? { href: `/admin/events/${ev.id}`, label: `Back to ${ev.name}` } : ""
     )}
 <div class="note">Photos deleted by staff, or removed because the guest pressed <b>Request deletion</b> on their QR page. They are hidden everywhere (dashboard, album, guest link) but kept here in case of a mistake.<br>
-<b>Restore</b> puts a photo back in its event and album. <b>Delete forever</b> removes it completely. Tick the circle on a photo to choose several at once.</div>
+<b>Restore</b> puts a photo back in its event and album. <b>Delete forever</b> removes it completely. Tick the circle on a photo to choose several at once.<br>
+A guest who WhatsApps you sends a <b>photo code</b> – press Ctrl+F (Cmd+F on Mac) and type it to find their photo.</div>
 ${list.length ? `<div class="grid">${list.map((p) => photoCard(p, "archive", `/admin/archive/thumb/${p.id}`)).join("")}</div>` : `<p class="empty muted">The Archive is empty.</p>`}
 ${viewerBlock(list.map((p) => ({ src: `/admin/archive/photo/${p.id}.jpg`, id: p.id, caption: `${p.reason === "guest" ? "Guest asked to delete" : "Deleted by staff"} · archived ${when(p.archivedAt)}` })))}
 ${selectBar([{ id: "bRestore", label: "Restore selected" }, { id: "bForever", label: "Delete forever", danger: true }])}

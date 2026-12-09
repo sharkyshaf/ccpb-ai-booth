@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 32,
+    version: 33,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -207,15 +207,31 @@ app.post("/api/generate", async (req, res) => {
 
 // Guest download page (what the QR code opens on their phone)
 // What a guest sees on their link after the photo was removed
-function removedPage() {
+// Guests who removed their photo by mistake: WhatsApp the admin (message already has the photo code) or visit the printing station.
+const ADMIN_WHATSAPP = "601154237298"; // shown as +60 11-5423 7298
+const photoCode = (id) => String(id).slice(0, 6);
+const whatsappLink = (id) =>
+  `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(`Hi Cetak Cetak Photobooth, I removed my AI photo by mistake. Can you bring it back? Photo code: ${photoCode(id)}`)}`;
+const mistakeHelp = (id) => `<p class="mistake"><b>Removed it by mistake?</b><br>WhatsApp our admin at <a href="${whatsappLink(id)}" target="_blank" rel="noopener">+60 11-5423 7298</a><br>
+or visit our printing station now (if the booth is still running at your event).</p>
+<a class="wa" href="${whatsappLink(id)}" target="_blank" rel="noopener">WhatsApp our admin</a>
+<p class="code">Photo code: <b>${photoCode(id)}</b></p>`;
+const MISTAKE_CSS = `.mistake{margin-top:16px!important}.mistake a{color:#1d1b1c;font-weight:700;white-space:nowrap}
+.wa{display:inline-block;margin-top:14px;padding:11px 22px;border-radius:999px;background:#25D366;color:#fff;font-weight:700;text-decoration:none;font-size:15px}
+.code{font-size:13px;color:#6d6a6c!important;margin-top:12px!important}`;
+
+function removedPage(id, byGuest) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
 .box{max-width:420px;background:#fff;border-radius:18px;padding:28px 24px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
-h2{font-family:"Montserrat",sans-serif;font-size:28px;margin:0 0 10px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}</style></head><body>
-<div class="box"><img src="/logo-day.png" alt="Cetak Cetak Photobooth" style="width:140px;display:block;margin:0 auto 14px"><h2>This photo has been removed</h2><p>It's no longer in the event album.</p>
-<p>If you asked for it to be deleted by mistake, contact Cetak Cetak Photobooth and we can bring it back.</p>
+h2{font-family:"Montserrat",sans-serif;font-size:28px;margin:0 0 10px}p{color:#4a4749;line-height:1.5;margin:8px 0 0}.small{color:#6d6a6c;font-size:13px;margin-top:18px}${MISTAKE_CSS}</style></head><body>
+<div class="box"><img src="/logo-day.png" alt="Cetak Cetak Photobooth" style="width:140px;display:block;margin:0 auto 14px">${
+    byGuest
+      ? `<h2>We have removed the photo based on your request</h2><p>It's no longer in the event album.</p>${mistakeHelp(id)}`
+      : `<h2>This photo has been removed</h2><p>It's no longer in the event album. Questions? WhatsApp our admin at <a href="${whatsappLink(id)}" target="_blank" rel="noopener" style="color:#1d1b1c;font-weight:700;white-space:nowrap">+60 11-5423 7298</a>.</p><p class="code">Photo code: <b>${photoCode(id)}</b></p>`
+  }
 <p class="small">Cetak Cetak Photobooth · cetakcetakphotobooth.com</p></div></body></html>`;
 }
 
@@ -223,7 +239,13 @@ app.get("/p/:id", (req, res) => {
   const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
   if (!fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) {
     // Removed (guest asked, or staff deleted) – it's in the archive, so say so kindly.
-    if (id && fs.existsSync(path.join(DELETED_DIR, `${id}.jpg`))) return res.status(410).send(removedPage());
+    if (id && fs.existsSync(path.join(DELETED_DIR, `${id}.jpg`))) {
+      let reason = "";
+      try {
+        reason = JSON.parse(fs.readFileSync(path.join(DELETED_DIR, `${id}.json`), "utf8")).archivedReason;
+      } catch {}
+      return res.status(410).send(removedPage(id, reason !== "staff"));
+    }
     return res.status(404).send("Photo not found.");
   }
   let albumLink = "";
@@ -251,6 +273,7 @@ p{color:#6d6a6c;font-size:14px}
 .privacy h3{font-size:21px;margin:0 0 6px}
 .privacy p{margin:0;line-height:1.5;color:#4a4749}
 .privacy .done{color:#2f7a4a;font-weight:700}
+${MISTAKE_CSS}
 #ask{position:fixed;inset:0;background:rgba(29,27,28,.45);display:none;align-items:center;justify-content:center;padding:20px}
 #ask.on{display:flex}
 #ask .box{background:#fff;border-radius:20px;max-width:400px;width:100%;padding:24px;text-align:left;box-shadow:0 20px 60px rgba(0,0,0,.25)}
@@ -283,7 +306,7 @@ document.getElementById('yes').onclick = async () => {
     const r = await fetch('/api/photos/${id}/request-delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (!r.ok) throw new Error();
     ask.classList.remove('on');
-    document.getElementById('privacy').innerHTML = '<h3>Photo removed ✓</h3><p class="done">Thank you. Your photo has been removed from the event album.</p><p style="margin-top:6px">Pressed it by mistake? Contact Cetak Cetak Photobooth and we can bring it back.</p>';
+    document.getElementById('privacy').innerHTML = ${JSON.stringify(`<h3>Photo removed ✓</h3><p class="done">We have removed the photo based on your request.</p>${mistakeHelp(id)}`).replace(/</g, "\\u003c")};
     document.querySelectorAll('a.btn.ghost').forEach(a => a.remove()); // album link
   }catch(e){ yes.disabled = false; yes.textContent = 'Try again'; }
 };
