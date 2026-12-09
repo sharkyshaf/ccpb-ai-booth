@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 43,
+    version: 44,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -166,21 +166,25 @@ app.post("/api/generate", async (req, res) => {
     if (!theme) return res.status(400).json({ error: "Unknown theme." });
 
     const peopleCount = Math.max(1, Math.min(Number(people) || 1, theme.maxPeople || 4));
-    const prompt = `${theme.prompt}\nThere ${peopleCount === 1 ? "is 1 person" : `are ${peopleCount} people`} in the photo.\n${BASE_RULES}`;
+    // Reference pictures staff added to this look (style guide only – see REF_RULES)
+    const refs = (theme.refs || [])
+      .filter((f) => REF_NAME.test(f) && fs.existsSync(path.join(REF_DIR, f)))
+      .map((f) => `data:image/jpeg;base64,${fs.readFileSync(path.join(REF_DIR, f)).toString("base64")}`);
+    const prompt = `${theme.prompt}\nThere ${peopleCount === 1 ? "is 1 person" : `are ${peopleCount} people`} in the photo.\n${refs.length ? REF_RULES(refs.length) + "\n" : ""}${BASE_RULES}`;
 
     let resultBuffer;
     if (DEMO_MODE) {
       resultBuffer = await demoTransform(image);
     } else {
       try {
-        resultBuffer = await callOpenRouter(image, prompt, useModel, pickedModel ? 170_000 : MAIN_TIMEOUT_MS);
+        resultBuffer = await callOpenRouter(image, prompt, useModel, pickedModel ? 170_000 : MAIN_TIMEOUT_MS, refs);
       } catch (err) {
         // A model picked on purpose for testing gets no backup, so the test shows that model's real result.
         if (pickedModel || !canUseBackup(err)) throw err;
         console.warn(`[generate] ${useModel} failed (${String(err.message).slice(0, 200)}) – trying backup ${FALLBACK_MODEL}`);
         useModel = FALLBACK_MODEL;
         usedFallback = true;
-        resultBuffer = await callOpenRouter(image, prompt, useModel, FALLBACK_TIMEOUT_MS);
+        resultBuffer = await callOpenRouter(image, prompt, useModel, FALLBACK_TIMEOUT_MS, refs);
       }
     }
 
@@ -190,7 +194,7 @@ app.post("/api/generate", async (req, res) => {
     const seconds = Math.round((Date.now() - started) / 1000);
     fs.writeFileSync(
       path.join(META_DIR, `${id}.json`),
-      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
+      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
     );
 
     const base = PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
@@ -442,7 +446,10 @@ function canUseBackup(err) {
   return true; // model refused / returned no image, too slow, overloaded (429), provider down (5xx), network blip
 }
 
-async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, timeoutMs = 170_000) {
+// Added to the prompt when a look has reference pictures: copy the style, never the people in them.
+const REF_RULES = (n) => `REFERENCE PICTURES: after the guests' photo there ${n === 1 ? "is 1 reference picture" : `are ${n} reference pictures`}. Use them ONLY as a style guide for the outfit, colours, fabrics, setting, decor, lighting and mood. Never copy any face, person, body or text from them and never add their people to the result. The only people in the final image are the guests from the FIRST photo, with their faces unchanged.`;
+
+async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, timeoutMs = 170_000, refs = []) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -464,6 +471,7 @@ async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, ti
             content: [
               { type: "text", text: prompt },
               { type: "image_url", image_url: { url: imageDataUrl } },
+              ...(refs.length ? [{ type: "text", text: "Reference pictures (style only, not the guests):" }, ...refs.map((url) => ({ type: "image_url", image_url: { url } }))] : []),
             ],
           },
         ],

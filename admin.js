@@ -9,7 +9,7 @@ import sharp from "sharp";
 import archiver from "archiver";
 import QRCode from "qrcode";
 import {
-  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR,
+  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, MAX_REFS,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
   loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
   newEventCode, cleanCode, CODE_RE, RESERVED_CODES, DEFAULT_BOOTH, cleanBooth,
@@ -751,6 +751,8 @@ function looksPage(baseRules) {
 <div><label>Short description</label><input type="text" class="f-subtitle" maxlength="120" value="${escapeHtml(t.subtitle || "")}"></div></div>
 <label>Prompt <small>– what the AI should do. Describe outfit, place, lighting, framing.</small></label>
 <textarea class="f-prompt" maxlength="4000">${escapeHtml(t.prompt)}</textarea>
+<label>Reference pictures <small>– up to ${MAX_REFS}, e.g. the gown, the backdrop, the lighting you want. The AI copies the style, never the faces. Saved straight away.</small></label>
+<div class="refs" data-refs="${escapeHtml(JSON.stringify(t.refs || []))}"></div>
 <div class="two"><div><label>Most people allowed</label><select class="f-max">${[1, 2, 3, 4].map((n) => `<option ${n === (t.maxPeople || 4) ? "selected" : ""}>${n}</option>`).join("")}</select></div>
 <div><label>Show on the booth?</label><label class="check"><input type="checkbox" class="f-enabled" ${t.enabled ? "checked" : ""}> Yes, guests can pick this look</label></div></div>
 <div class="actions"><button class="btn save">Save</button><span class="msg"></span><span class="spacer"></span><button class="btn danger del">Delete</button></div>
@@ -772,6 +774,15 @@ function looksPage(baseRules) {
 label.check{display:flex;gap:8px;align-items:center;font-weight:500;padding:10px 0}
 .actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px}
 details{margin:6px 0 22px}
+.refs{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 4px}
+.ref{position:relative;width:96px;height:128px;border-radius:12px;overflow:hidden;background:#efeeef}
+.ref img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
+.ref button{position:absolute;top:5px;right:5px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(255,255,255,.92);color:#b3261e;font:700 15px/1 Montserrat,sans-serif;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.refadd{width:96px;height:128px;border-radius:12px;border:2px dashed #cfcdcf;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer;text-align:center;background:#fff}
+.refadd b{font-size:26px;line-height:1;color:#1d1b1c}
+.refadd.busy{opacity:.6;pointer-events:none}
+.refbig{position:fixed;inset:0;background:rgba(29,27,28,.85);display:flex;align-items:center;justify-content:center;z-index:50;cursor:zoom-out}
+.refbig img{max-width:92vw;max-height:92vh;border-radius:12px}
 summary{cursor:pointer;font-weight:700;font-size:14px}
 pre{white-space:pre-wrap;background:#fff;border-radius:12px;padding:14px;font:13px/1.5 "Montserrat",sans-serif;color:#4a4749}
 </style>
@@ -779,7 +790,42 @@ ${pageHead("AI looks", "The styles guests choose from on the booth (outfit, plac
 <details><summary>Rules always added to every look (you don't need to repeat these)</summary><pre>${escapeHtml(baseRules.trim())}</pre></details>
 ${cards}
 <script>
+// Reference pictures: shrink in the browser (max 1280px), upload one by one, show as a row of thumbnails.
+const MAX_REFS = ${MAX_REFS};
+function shrink(file){
+  return new Promise((ok, bad) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.85)); };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('Could not read ' + file.name + ' – try a JPG or PNG.')); };
+    img.src = url;
+  });
+}
+function drawRefs(card){
+  const box = card.querySelector('.refs'), id = card.dataset.id, msg = card.querySelector('.msg');
+  const refs = JSON.parse(box.dataset.refs || '[]');
+  box.innerHTML = refs.map(f => '<div class="ref"><img src="/admin/ref/' + f + '" alt="" loading="lazy"><button type="button" title="Remove" data-f="' + f + '">×</button></div>').join('')
+    + (refs.length < MAX_REFS ? '<label class="refadd"><b>+</b>Add pictures<small>' + refs.length + ' of ' + MAX_REFS + '</small><input type="file" accept="image/*" multiple hidden></label>' : '');
+  box.querySelectorAll('.ref img').forEach(im => im.onclick = () => { const d = document.createElement('div'); d.className = 'refbig'; d.innerHTML = '<img src="' + im.src + '">'; d.onclick = () => d.remove(); document.body.appendChild(d); });
+  box.querySelectorAll('.ref button').forEach(b => b.onclick = async () => {
+    if (!(await ask({ title: 'Remove this reference picture?', text: 'The AI will stop using it for this look.', ok: 'Remove', danger: true }))) return;
+    try{ const d = await send('/admin/api/looks/' + encodeURIComponent(id) + '/refs/delete', { file: b.dataset.f }, msg); box.dataset.refs = JSON.stringify(d.refs); drawRefs(card); }catch(e){}
+  });
+  const input = box.querySelector('input[type=file]');
+  if (input) input.onchange = async () => {
+    const files = [...input.files].slice(0, MAX_REFS - refs.length), add = box.querySelector('.refadd');
+    if (input.files.length > files.length) tell('Only ' + MAX_REFS + ' pictures per look', 'The first ' + files.length + ' were added.');
+    add.classList.add('busy');
+    for (const f of files){
+      try{ const d = await send('/admin/api/looks/' + encodeURIComponent(id) + '/refs', { image: await shrink(f) }, msg); box.dataset.refs = JSON.stringify(d.refs); }
+      catch(e){ msg.className = 'msg bad'; msg.textContent = e.message; break; }
+    }
+    drawRefs(card);
+  };
+}
 document.querySelectorAll('.look').forEach(card => {
+  drawRefs(card);
   const id = card.dataset.id, msg = card.querySelector('.msg'), q = (s) => card.querySelector(s);
   q('.save').onclick = async () => {
     q('.save').disabled = true;
@@ -1492,6 +1538,41 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     res.json({ ok: true, message: "Saved ✓ – used from the next guest." });
   });
 
+  // Reference pictures for a look (private: only the dashboard and the AI see them)
+  app.get("/admin/ref/:file", (req, res, next) => {
+    if (!REF_NAME.test(req.params.file)) return next();
+    res.sendFile(path.join(REF_DIR, req.params.file), { maxAge: "30d", immutable: true }, (err) => err && next());
+  });
+  app.post("/admin/api/looks/:id/refs", sameSiteJson, async (req, res) => {
+    const themes = loadThemes();
+    const look = themes.find((t) => t.id === req.params.id);
+    if (!look) return res.status(404).json({ error: "That look no longer exists." });
+    const refs = (look.refs || []).filter((f) => REF_NAME.test(f));
+    if (refs.length >= MAX_REFS) return res.status(400).json({ error: `A look can have up to ${MAX_REFS} reference pictures. Remove one first.` });
+    const m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(String(req.body?.image || ""));
+    if (!m) return res.status(400).json({ error: "Please pick a JPG or PNG picture." });
+    const name = `ref-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.jpg`;
+    try {
+      await sharp(Buffer.from(m[2], "base64")).rotate().resize({ width: 1280, height: 1280, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toFile(path.join(REF_DIR, name));
+    } catch {
+      return res.status(400).json({ error: "Could not read that picture. Try a different JPG or PNG." });
+    }
+    look.refs = [...refs, name];
+    saveThemes(themes);
+    console.log(`[admin] reference picture added to ${look.id} (${look.refs.length})`);
+    res.json({ ok: true, refs: look.refs, message: "Picture added ✓" });
+  });
+  app.post("/admin/api/looks/:id/refs/delete", sameSiteJson, (req, res) => {
+    const themes = loadThemes();
+    const look = themes.find((t) => t.id === req.params.id);
+    if (!look) return res.status(404).json({ error: "That look no longer exists." });
+    const file = String(req.body?.file || "");
+    look.refs = (look.refs || []).filter((f) => f !== file);
+    saveThemes(themes);
+    if (REF_NAME.test(file)) fs.rmSync(path.join(REF_DIR, file), { force: true });
+    res.json({ ok: true, refs: look.refs, message: "Picture removed ✓" });
+  });
+
   app.post("/admin/api/looks/:id/delete", sameSiteJson, (req, res) => {
     const themes = loadThemes();
     const look = themes.find((t) => t.id === req.params.id);
@@ -1499,6 +1580,7 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     const rest = themes.filter((t) => t.id !== look.id);
     if (look.enabled && !rest.some((t) => t.enabled)) return res.status(400).json({ error: "At least one look must stay on the booth." });
     saveThemes(rest);
+    for (const f of look.refs || []) if (REF_NAME.test(f)) fs.rmSync(path.join(REF_DIR, f), { force: true });
     console.log(`[admin] look deleted: ${look.id}`);
     res.json({ ok: true });
   });
