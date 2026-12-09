@@ -1,9 +1,21 @@
 {
-  "name": "Cetak Cetak Photobooth · AI Portrait",
+  "name": "Cetak Cetak Photobooth \u00b7 AI Portrait",
   "short_name": "Cetak Cetak Photobooth",
   "start_url": "/",
   "display": "fullscreen",
   "orientation": "portrait",
   "background_color": "#E7E6E7",
-  "theme_color": "#E7E6E7"
+  "theme_color": "#E7E6E7",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
 }

@@ -58,13 +58,14 @@ const app = express();
 app.set("trust proxy", 1); // Railway sits in front of us: use its https address in QR links, and the real guest IP
 app.use(express.json({ limit: "15mb" }));
 app.use(express.static(path.join(__dirname, "public")));
+app.get("/favicon.ico", (req, res) => res.type("png").sendFile(path.join(__dirname, "public", "favicon-32.png"), { maxAge: "7d" }));
 app.use("/photos", express.static(PHOTO_DIR, { maxAge: "7d" }));
 app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true })); // event cover photos (new name each upload)
 
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 31,
+    version: 32,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -207,7 +208,7 @@ app.post("/api/generate", async (req, res) => {
 // Guest download page (what the QR code opens on their phone)
 // What a guest sees on their link after the photo was removed
 function removedPage() {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Photo removed · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
@@ -234,7 +235,7 @@ app.get("/p/:id", (req, res) => {
     if (ev && !deleteRequested) albumLink = `<a class="btn ghost" href="/album/${ev.albumToken}">See all photos from ${escapeHtml(ev.name)}</a>`;
   } catch {} // older photos have no details file
   res.set("Cache-Control", "no-store");
-  res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Your AI Portrait · Cetak Cetak Photobooth</title><meta name="robots" content="noindex">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
 <style>body{margin:0;background:#E7E6E7;color:#1d1b1c;font-family:"Montserrat",system-ui,sans-serif;text-align:center;padding:20px}
@@ -296,7 +297,7 @@ mountAdmin(app, { adminPassword: ADMIN_PASSWORD, baseRules: BASE_RULES, publicUr
 app.get("/:code", (req, res, next) => {
   const code = cleanCode(req.params.code);
   if (!CODE_RE.test(code) || RESERVED_CODES.has(code) || code !== req.params.code.toUpperCase()) return next();
-  if (!eventByCode(code)) return res.status(404).send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:Montserrat,sans-serif;background:#E7E6E7;text-align:center;padding:60px 20px"><h2>No event with code ${escapeHtml(code)}</h2><p>Check the booth link in the dashboard (Events → the event → Booth).</p><p><a href="/">Open the booth without an event</a></p></body>`);
+  if (!eventByCode(code)) return res.status(404).send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><body style="font-family:Montserrat,sans-serif;background:#E7E6E7;text-align:center;padding:60px 20px"><h2>No event with code ${escapeHtml(code)}</h2><p>Check the booth link in the dashboard (Events → the event → Booth).</p><p><a href="/">Open the booth without an event</a></p></body>`);
   res.set("Cache-Control", "no-store");
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
