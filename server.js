@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 47,
+    version: 48,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -172,8 +172,9 @@ app.post("/api/generate", async (req, res) => {
       .map((f) => `data:image/jpeg;base64,${fs.readFileSync(path.join(REF_DIR, f)).toString("base64")}`);
     // This event's 4x6 overlay. With a frame window: AI makes the window's shape and keeps faces clear of the frame.
     const overlay = await eventOverlay(eventId);
-    const aspect = overlay?.fit ? closestShape(overlay.window.w, overlay.window.h) : "2:3";
-    const prompt = `${theme.prompt}\nThere ${peopleCount === 1 ? "is 1 person" : `are ${peopleCount} people`} in the photo.\n${refs.length ? REF_RULES(refs.length) + "\n" : ""}${overlay?.fit ? framingRule(overlay.window) + "\n" : ""}${BASE_RULES}`;
+    const aspect = overlay && !overlay.full ? closestShape(overlay.box.w, overlay.box.h) : "2:3";
+    const framing = overlay && (overlay.cover.top > 0.03 || overlay.cover.bottom > 0.05) ? framingRule(overlay.cover) : "";
+    const prompt = `${theme.prompt}\nThere ${peopleCount === 1 ? "is 1 person" : `are ${peopleCount} people`} in the photo.\n${refs.length ? REF_RULES(refs.length) + "\n" : ""}${framing ? framing + "\n" : ""}${BASE_RULES}`;
 
     let resultBuffer;
     if (DEMO_MODE) {
@@ -197,7 +198,7 @@ app.post("/api/generate", async (req, res) => {
     const seconds = Math.round((Date.now() - started) / 1000);
     fs.writeFileSync(
       path.join(META_DIR, `${id}.json`),
-      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, overlay: overlay ? overlay.file : null, fitWindow: !!overlay?.fit, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
+      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, overlay: overlay ? overlay.file : null, photoBox: overlay && !overlay.full ? overlay.box : null, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
     );
 
     const base = PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
@@ -468,9 +469,9 @@ function canUseBackup(err) {
 const REF_RULES = (n) => `REFERENCE PICTURES: after the guests' photo there ${n === 1 ? "is 1 reference picture" : `are ${n} reference pictures`}. Use them ONLY as a style guide for the outfit, colours, fabrics, setting, decor, lighting and mood. Never copy any face, person, body or text from them and never add their people to the result. The only people in the final image are the guests from the FIRST photo, with their faces unchanged.`;
 
 // Added to the prompt when the event's frame covers part of the picture (e.g. a title banner on top).
-function framingRule(win) {
-  const top = Math.ceil(((win.safeTop - win.y) / win.h) * 100) + 3;
-  const bottom = Math.ceil(((win.y + win.h - win.safeBottom) / win.h) * 100) + 3;
+function framingRule(cover) {
+  const top = Math.ceil(cover.top * 100) + 3;
+  const bottom = Math.ceil(cover.bottom * 100) + 3;
   return `FRAMING: this picture is printed inside a decorative frame that covers the top ${top}%${bottom > 5 ? ` and the bottom ${bottom}%` : ""} of it. Keep that area plain background. Every head, hijab, face and hand must be fully inside the uncovered part, with a little space above the tallest head.`;
 }
 
@@ -569,12 +570,16 @@ async function applyFrame(buffer, overlay = null) {
   return limitImageWork(() => applyFrameNow(buffer, overlay));
 }
 async function applyFrameNow(buffer, overlay) {
-  if (overlay?.fit) {
-    const { x, y, w, h } = overlay.window;
-    const back = await sharp(buffer).rotate().resize(1200, 1800, { fit: "cover" }).blur(30).png().toBuffer();
-    const photo = await sharp(buffer).rotate().resize(w, h, { fit: "cover" }).png().toBuffer();
+  if (overlay && (!overlay.full || overlay.front)) {
+    // Staff's photo box: photo cropped to the box, rotated, placed on a white 4x6, frame behind or in front.
+    const { x, y, w, h, r } = overlay.box;
+    let photo = await sharp(buffer).rotate().resize(w, h, { fit: "cover" }).png().toBuffer();
+    if (r) photo = await sharp(photo).rotate(r, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+    const m = await sharp(photo).metadata();
+    const layer = await onCanvas(photo, m.width, m.height, Math.round(x + w / 2 - m.width / 2), Math.round(y + h / 2 - m.height / 2));
     const frame = await sharp(overlay.path).resize(1200, 1800, { fit: "fill" }).png().toBuffer();
-    return sharp(back).composite([{ input: photo, left: x, top: y }, { input: frame }]).jpeg({ quality: 92 }).toBuffer();
+    const layers = overlay.front ? [{ input: frame }, { input: layer }] : [{ input: layer }, { input: frame }];
+    return sharp({ create: { width: 1200, height: 1800, channels: 3, background: "#ffffff" } }).composite(layers).jpeg({ quality: 92 }).toBuffer();
   }
   let img = sharp(buffer).rotate().resize({ width: 1200, height: 1800, fit: "cover" });
   const framePath = overlay?.path || (fs.existsSync(FRAME_PATH) ? FRAME_PATH : null);
@@ -583,6 +588,16 @@ async function applyFrameNow(buffer, overlay) {
     img = sharp(await img.png().toBuffer()).composite([{ input: frame }]);
   }
   return img.jpeg({ quality: 92 }).toBuffer();
+}
+
+// Put an image at (left, top) on a see-through 1200x1800 layer, cutting off whatever hangs outside the print.
+async function onCanvas(img, pw, ph, left, top) {
+  const sx = Math.max(0, -left), sy = Math.max(0, -top);
+  const ex = Math.min(pw, 1200 - left), ey = Math.min(ph, 1800 - top);
+  const base = sharp({ create: { width: 1200, height: 1800, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } });
+  if (ex <= sx || ey <= sy) return base.png().toBuffer();
+  const part = await sharp(img).extract({ left: sx, top: sy, width: ex - sx, height: ey - sy }).png().toBuffer();
+  return base.composite([{ input: part, left: left + sx, top: top + sy }]).png().toBuffer();
 }
 
 // Demo mode: no API key yet, so we fake a "transformation" to test the whole flow.

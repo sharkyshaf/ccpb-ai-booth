@@ -179,8 +179,49 @@ export async function eventOverlay(eventId) {
   if (!o || o.on === false || !OVERLAY_NAME.test(o.file || "")) return null;
   const full = path.join(OVERLAY_DIR, o.file);
   if (!fs.existsSync(full)) return null;
-  const window = o.fit === false ? null : await overlayWindow(o.file);
-  return { path: full, file: o.file, fit: !!window, window };
+  const box = await overlayBox(o);
+  const isFull = box.x <= 0 && box.y <= 0 && box.x + box.w >= 1200 && box.y + box.h >= 1800 && !box.r;
+  const cover = box.front || isFull ? { top: 0, bottom: 0 } : await boxCover(o.file, box);
+  return { path: full, file: o.file, box, front: !!box.front, full: isFull, cover };
+}
+
+// Where the guest photo goes on the 4x6 (px on 1200x1800): staff's own box, else the frame's window, else the whole print.
+export const FULL_BOX = { x: 0, y: 0, w: 1200, h: 1800, r: 0, front: false };
+export function cleanBox(b) {
+  if (!b || typeof b !== "object") return null;
+  const n = (v, lo, hi) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : null);
+  const box = { x: n(b.x, -1200, 2400), y: n(b.y, -1800, 3600), w: n(b.w, 60, 3000), h: n(b.h, 60, 4000), r: n(b.r, -180, 180), front: b.front === true };
+  return Object.values(box).some((v) => v === null) ? null : box;
+}
+export async function overlayBox(o) {
+  const own = cleanBox(o.box);
+  if (own) return own;
+  const win = o.fit === false ? null : await overlayWindow(o.file);
+  return win ? { x: win.x, y: win.y, w: win.w, h: win.h, r: 0, front: false } : { ...FULL_BOX };
+}
+
+// How much of the photo box the frame covers at the top / bottom (in the middle 40% of the box), as fractions.
+export async function boxCover(file, box) {
+  const S = 4, W = 300, H = 450, alpha = await overlayAlpha(file);
+  const clamp = (v, hi) => Math.max(0, Math.min(hi, v));
+  const x0 = clamp(Math.round(box.x / S), W - 1), x1 = clamp(Math.round((box.x + box.w) / S) - 1, W - 1);
+  const y0 = clamp(Math.round(box.y / S), H - 1), y1 = clamp(Math.round((box.y + box.h) / S) - 1, H - 1);
+  if (y1 <= y0 || x1 <= x0) return { top: 0, bottom: 0 };
+  let top = y0, bottom = y1;
+  for (let x = Math.round(x0 + (x1 - x0) * 0.3); x <= Math.round(x0 + (x1 - x0) * 0.7); x++) {
+    let t = y0; while (t < y1 && alpha[t * W + x] >= 128) t++;
+    let b = y1; while (b > y0 && alpha[b * W + x] >= 128) b--;
+    if (t > top) top = t;
+    if (b < bottom) bottom = b;
+  }
+  const h = y1 - y0 + 1, f = (v) => (v > 0.5 ? 0 : v); // a column covered all the way = not a real window, ignore
+  return { top: f((top - y0) / h), bottom: f((y1 - bottom) / h) };
+}
+
+const alphaCache = new Map();
+async function overlayAlpha(file) {
+  if (!alphaCache.has(file)) alphaCache.set(file, await sharp(path.join(OVERLAY_DIR, file)).ensureAlpha().resize(300, 450, { fit: "fill" }).extractChannel(3).raw().toBuffer());
+  return alphaCache.get(file);
 }
 
 // Finds the see-through "window" of a 1200x1800 overlay: the clear area joined to the centre of the picture.
@@ -191,7 +232,7 @@ const windowCache = new Map();
 export async function overlayWindow(file) {
   if (windowCache.has(file)) return windowCache.get(file);
   const S = 4, W = 300, H = 450; // look at a 1/4-size copy: fast and exact enough
-  const alpha = await sharp(path.join(OVERLAY_DIR, file)).ensureAlpha().resize(W, H, { fit: "fill" }).extractChannel(3).raw().toBuffer();
+  const alpha = await overlayAlpha(file);
   const clear = (x, y) => alpha[y * W + x] < 128;
   let win = null;
   const cx = W / 2, cy = H / 2;

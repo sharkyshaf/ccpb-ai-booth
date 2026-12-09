@@ -9,7 +9,7 @@ import sharp from "sharp";
 import archiver from "archiver";
 import QRCode from "qrcode";
 import {
-  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, MAX_REFS, OVERLAY_DIR, OVERLAY_NAME, overlayWindow, closestShape,
+  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, MAX_REFS, OVERLAY_DIR, OVERLAY_NAME, overlayWindow, overlayBox, cleanBox,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
   loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
   newEventCode, cleanCode, CODE_RE, RESERVED_CODES, DEFAULT_BOOTH, cleanBooth,
@@ -955,33 +955,78 @@ const OVERLAY_CSS = `
 .ovprint img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .ovprint .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:13px;letter-spacing:.1em}
 .ovruler{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:8px;font-weight:600}
-.ovcap{text-align:center;font-size:12px;color:var(--muted);margin-top:6px;font-weight:600}`;
+.ovcap{text-align:center;font-size:12px;color:var(--muted);margin-top:6px;font-weight:600}
+.ovup{max-width:640px}
+.bxed{margin-top:22px;padding-top:20px;border-top:1px solid #eee}
+.bxh{font-size:17px;font-weight:700;margin:0 0 4px}
+.bxlay{display:grid;grid-template-columns:300px 1fr;gap:26px;align-items:start}
+@media (max-width:760px){.bxlay{grid-template-columns:1fr}}
+.bxl{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--muted);margin:18px 0 8px}
+.bxinfo{font-weight:700;font-size:14px}
+.bxal{display:grid;grid-auto-flow:column;grid-template-rows:repeat(3,auto);grid-template-columns:1fr 1fr;gap:8px}
+.bxal button{display:flex;align-items:center;gap:8px;border:1.5px solid var(--line);background:#fff;border-radius:10px;padding:9px 12px;font:600 13px "Montserrat",sans-serif;cursor:pointer;color:var(--ink)}
+.bxal button:hover{border-color:var(--ink)}
+.bxseg{display:flex;border:1.5px solid var(--line);border-radius:999px;padding:3px;gap:3px}
+.bxseg button{flex:1;border:0;background:none;border-radius:999px;padding:8px 10px;font:600 13px "Montserrat",sans-serif;cursor:pointer;color:var(--muted)}
+.bxseg button.on{background:var(--ink);color:#fff}
+.bxnum{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bxnum label{display:block;font-size:12.5px;font-weight:600;margin:0 0 4px}
+.bxnum input{width:100%}
+.bxstage{background:#f4f3f4;border-radius:14px;padding:24px;display:flex;flex-direction:column;align-items:center}
+.bxstage .cv{width:330px;max-width:100%}
+.bxstage .ovruler{width:330px;max-width:100%}
+.cv{position:relative;aspect-ratio:2/3;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.16);user-select:none;touch-action:none}
+.cv .photo{position:absolute;object-fit:cover;transform-origin:center}
+.cv .photo.ph{display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#d9cfc4,#b9a48f);color:#fff;font-weight:700;font-size:12px;letter-spacing:.1em}
+.cv .frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cv .box{position:absolute;z-index:5;border:2px solid #0080ff;cursor:move;transform-origin:center}
+.cv .box i{position:absolute;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #0080ff;margin:-7px}
+.cv .box i[data-h=nw]{left:0;top:0;cursor:nwse-resize}.cv .box i[data-h=ne]{right:0;top:0;margin-right:-7px;cursor:nesw-resize}
+.cv .box i[data-h=sw]{left:0;bottom:0;margin-bottom:-7px;cursor:nesw-resize}.cv .box i[data-h=se]{right:0;bottom:0;margin:0 -7px -7px 0;cursor:nwse-resize}
+.cv .box i[data-h=n]{left:50%;top:0;cursor:ns-resize}.cv .box i[data-h=s]{left:50%;bottom:0;margin-bottom:-7px;cursor:ns-resize}
+.cv .box i[data-h=w]{left:0;top:50%;cursor:ew-resize}.cv .box i[data-h=e]{right:0;top:50%;margin-right:-7px;cursor:ew-resize}
+.cv .box i[data-h=rot]{left:50%;top:-34px;background:#0080ff;cursor:grab}
+.cv .box i[data-h=rot]:after{content:"";position:absolute;left:5px;top:12px;width:2px;height:22px;background:#0080ff}`;
 
-function overlayBlock(e, sampleUrl, win) {
+const hasOverlayFile = (e) => OVERLAY_NAME.test(e.overlay?.file || "") && fs.existsSync(path.join(OVERLAY_DIR, e.overlay.file));
+// A recent photo made without an overlay, to preview frames on (dashboard only)
+const sampleOverlayPhoto = () => { const p = listPhotos().find((x) => !x.overlay); return p ? `/photos/${p.id}.jpg` : ""; };
+function overlayBlock(e, sampleUrl, box, win) {
   const o = e.overlay && OVERLAY_NAME.test(e.overlay.file || "") && fs.existsSync(path.join(OVERLAY_DIR, e.overlay.file)) ? e.overlay : null;
   const tick = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
   const up = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 20h14"/></svg>`;
   const when = o ? `${dayLabel(new Date(o.uploadedAt))}, ${timeLabel(new Date(o.uploadedAt))}` : "";
   const small = o && o.origW < 1200;
-  const fit = o && o.fit !== false && win;
-  const pct = (v, of) => ((v / of) * 100).toFixed(2) + "%";
-  const photoStyle = fit ? ` style="left:${pct(win.x, 1200)};top:${pct(win.y, 1800)};width:${pct(win.w, 1200)};height:${pct(win.h, 1800)}"` : "";
-  const fitRow = o && win
-    ? `<div class="ovtoggle"><div><b>Fit the photo inside the frame's window</b><small>Window found: ${win.w} × ${win.h} px. The AI makes ${closestShape(win.w, win.h)} pictures that fill only the window, and keeps faces clear of the frame${win.safeTop - win.y > win.h * 0.03 ? " (space left above the heads)" : ""}.</small></div><label class="toggle"><input type="checkbox" id="ovfit" ${fit ? "checked" : ""}><span class="tr"></span></label></div>`
-    : "";
-  return `<div class="ovgrid"><div>
+  const al = (k, label, d) => `<button type="button" data-align="${k}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${d}</svg>${label}</button>`;
+  const num = (k, label) => `<div><label for="bx-${k}">${label}</label><input id="bx-${k}" data-k="${k}" type="number" step="1"></div>`;
+  const upload = `<div class="ovup">
 <label class="ovdrop" id="ovdrop">${up}<b>${o ? "Drop a new overlay here or tap to replace" : "Drop the overlay here or tap to choose"}</b><small>PNG · 4 × 6 inch portrait · 1200 × 1800 px (or bigger, same shape)</small><input type="file" id="ovfile" accept="image/png" hidden></label>
 ${o ? `<div class="ovfile"><img src="/admin/overlay/${o.file}" alt=""><div><b>${escapeHtml(o.name || "overlay.png")}</b>Uploaded ${escapeHtml(when)}</div>${o.on === false ? `<span class="tag">Off</span>` : `<span class="tag on">${tick} Ready</span>`}</div>
 <div class="ovchecks"><div class="ok">${tick} 4 × 6 inch portrait (${o.origW} × ${o.origH} px)</div><div class="ok">${tick} PNG with see-through middle</div>
 ${small ? `<div class="warn">⚠ Smaller than 1200 × 1800 px – may print a little soft</div>` : ""}<div class="ok">${tick} ${o.kb >= 1024 ? (o.kb / 1024).toFixed(1) + " MB" : o.kb + " KB"}</div></div>` : `<p class="muted" style="margin:14px 0 0">No overlay yet – photos from this event print without a frame.</p>`}
 <div class="ovrow"><a class="btn ghost" href="/admin/overlay-template.png" download="cetak-cetak-4x6-template.png">${ICON.download} Blank 4×6 template</a>${o ? `<button class="btn danger" id="ovdel" type="button">Remove overlay</button>` : ""}<span class="msg" id="ovmsg"></span></div>
 ${o ? `<div class="ovtoggle"><div><b>Use the overlay on this event's photos</b><small>Turn off to keep the file but make photos without it.</small></div><label class="toggle"><input type="checkbox" id="ovon" ${o.on === false ? "" : "checked"}><span class="tr"></span></label></div>` : ""}
-${fitRow}
-</div><div class="ovprev"><div class="ovprint">${fit && sampleUrl ? `<img src="${sampleUrl}" alt="" style="filter:blur(10px);transform:scale(1.1)">` : ""}${sampleUrl ? `<img src="${sampleUrl}" alt="" id="ovphoto"${photoStyle}>` : `<span class="ph">GUEST PHOTO</span>`}${o ? `<img src="/admin/overlay/${o.file}" alt="" id="ovimg"${o.on === false ? ` style="opacity:.25"` : ""}>` : ""}</div>
-<div class="ovruler"><span>4 in wide</span><span>6 in tall</span></div><div class="ovcap">Preview on a sample photo</div></div></div>`;
+</div>`;
+  if (!o) return upload;
+  return `${upload}
+<div class="bxed" id="bxed" data-box="${escapeHtml(JSON.stringify(box))}" data-win="${escapeHtml(JSON.stringify(win ? { x: win.x, y: win.y, w: win.w, h: win.h, r: 0, front: false } : { x: 0, y: 0, w: 1200, h: 1800, r: 0, front: false }))}">
+<h3 class="bxh">Photo box</h3><p class="muted" style="margin:0 0 16px">Where the AI photo sits on the 4×6. Drag the blue box on the picture (corners to resize, round knob to rotate), or type exact numbers. Measured on the print: 1200 × 1800 px.</p>
+<div class="bxlay"><div>
+<div class="bxl" style="margin-top:0">PHOTO BOX</div><div class="bxinfo"></div>
+<div class="bxl">ALIGN ON THE 4×6</div><div class="bxal">
+${al("top", "Top", `<path d="M4 4h16"/><rect x="9" y="7" width="6" height="12" rx="1"/>`)}${al("middle", "Middle", `<path d="M4 12h16"/><rect x="9" y="6" width="6" height="12" rx="1"/>`)}${al("bottom", "Bottom", `<path d="M4 20h16"/><rect x="9" y="5" width="6" height="12" rx="1"/>`)}
+${al("left", "Left", `<path d="M4 4v16"/><rect x="7" y="9" width="12" height="6" rx="1"/>`)}${al("center", "Center", `<path d="M12 4v16"/><rect x="6" y="9" width="12" height="6" rx="1"/>`)}${al("right", "Right", `<path d="M20 4v16"/><rect x="5" y="9" width="12" height="6" rx="1"/>`)}</div>
+<div class="bxl">LAYER</div><div class="bxseg"><button type="button" data-layer="back">Photo behind frame</button><button type="button" data-layer="front">Photo in front</button></div>
+<div class="bxl">SIZE &amp; POSITION (PX)</div><div class="bxnum">${num("x", "X")}${num("y", "Y")}${num("w", "Width")}${num("h", "Height")}${num("r", "Rotation (°)")}</div>
+<div class="ovrow"><button class="btn" type="button" id="bxsave">Save layout</button><button class="btn ghost" type="button" id="bxreset">Reset to ${win ? "frame window" : "full 4×6"}</button><span class="msg" id="bxmsg"></span></div>
+<p class="muted" style="font-size:12.5px;margin:12px 0 0">The AI makes its picture in the box's shape and keeps faces clear of the parts the frame covers.</p>
+</div><div class="bxstage"><div class="cv">${sampleUrl ? `<img class="photo" src="${sampleUrl}" alt="">` : `<div class="photo ph">GUEST PHOTO</div>`}<img class="frame" src="/admin/overlay/${o.file}" alt=""${o.on === false ? ` style="opacity:.25"` : ""} id="ovimg">
+<div class="box"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i><i data-h="rot"></i></div></div>
+<div class="ovruler"><span>4 in wide</span><span>6 in tall</span></div></div></div></div>`;
 }
 
 const OVERLAY_JS = (eventId) => `
+const EVID = '${eventId}';
 (() => {
   const drop = document.getElementById('ovdrop'), input = document.getElementById('ovfile'), msg = document.getElementById('ovmsg');
   if (!drop) return;
@@ -1011,10 +1056,6 @@ const OVERLAY_JS = (eventId) => `
     if (!(await ask({ title: 'Remove the overlay?', text: 'New photos from this event will have no frame. Photos already taken keep theirs.', ok: 'Remove overlay', danger: true }))) return;
     try { await send('/admin/api/events/${eventId}/overlay/delete', {}, msg); location.hash = 'overlay'; location.reload(); } catch (e) {}
   };
-  const fit = document.getElementById('ovfit');
-  if (fit) fit.onchange = async () => {
-    try { await send('/admin/api/events/${eventId}/overlay/fit', { fit: fit.checked }, msg); location.hash = 'overlay'; location.reload(); } catch (e) { fit.checked = !fit.checked; }
-  };
   const on = document.getElementById('ovon');
   if (on) on.onchange = async () => {
     try { await send('/admin/api/events/${eventId}/overlay/on', { on: on.checked }, msg);
@@ -1022,6 +1063,64 @@ const OVERLAY_JS = (eventId) => `
       const tag = document.querySelector('.ovfile .tag'); if (tag) { tag.className = 'tag' + (on.checked ? ' on' : ''); tag.textContent = on.checked ? '✓ Ready' : 'Off'; }
     } catch (e) { on.checked = !on.checked; }
   };
+})();
+// Photo box editor (drag / resize / rotate on a 1200x1800 canvas)
+(() => {
+  const root = document.getElementById('bxed');
+  if (!root) return;
+  const W = 1200, H = 1800, msg = document.getElementById('bxmsg');
+  const st = JSON.parse(root.dataset.box);
+  const cv = root.querySelector('.cv'), box = cv.querySelector('.box'), photo = cv.querySelector('.photo'), frame = cv.querySelector('.frame');
+  const inp = (k) => root.querySelector('[data-k="' + k + '"]');
+  const scale = () => cv.clientWidth / W;
+  let dirty = false;
+  const changed = () => { dirty = true; msg.className = 'msg'; msg.textContent = 'Not saved yet'; };
+  function draw() {
+    const s = scale();
+    for (const el of [box, photo]) {
+      el.style.left = st.x * s + 'px'; el.style.top = st.y * s + 'px';
+      el.style.width = st.w * s + 'px'; el.style.height = st.h * s + 'px';
+      el.style.transform = 'rotate(' + st.r + 'deg)';
+    }
+    photo.style.zIndex = st.front ? 3 : 1; frame.style.zIndex = 2;
+    ['x', 'y', 'w', 'h', 'r'].forEach(k => { const i = inp(k); if (document.activeElement !== i) i.value = Math.round(st[k]); });
+    root.querySelectorAll('[data-layer]').forEach(b => b.classList.toggle('on', (b.dataset.layer === 'front') === st.front));
+    root.querySelector('.bxinfo').textContent = Math.round(st.w) + ' × ' + Math.round(st.h) + ' px · ' + (st.w / 300).toFixed(2) + ' × ' + (st.h / 300).toFixed(2) + ' in';
+  }
+  ['x', 'y', 'w', 'h', 'r'].forEach(k => inp(k).oninput = () => { st[k] = +inp(k).value || 0; changed(); draw(); });
+  root.querySelectorAll('[data-align]').forEach(b => b.onclick = () => {
+    const a = b.dataset.align;
+    if (a === 'top') st.y = 0; if (a === 'bottom') st.y = H - st.h; if (a === 'middle') st.y = (H - st.h) / 2;
+    if (a === 'left') st.x = 0; if (a === 'right') st.x = W - st.w; if (a === 'center') st.x = (W - st.w) / 2;
+    changed(); draw();
+  });
+  root.querySelectorAll('[data-layer]').forEach(b => b.onclick = () => { st.front = b.dataset.layer === 'front'; changed(); draw(); });
+  let drag = null;
+  box.addEventListener('pointerdown', (e) => { e.preventDefault(); box.setPointerCapture(e.pointerId); drag = { kind: e.target.dataset.h || 'move', sx: e.clientX, sy: e.clientY, o: Object.assign({}, st) }; });
+  box.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const s = scale(), dx = (e.clientX - drag.sx) / s, dy = (e.clientY - drag.sy) / s, o = drag.o, k = drag.kind;
+    if (k === 'move') { st.x = o.x + dx; st.y = o.y + dy; }
+    else if (k === 'rot') {
+      const r = cv.getBoundingClientRect(), cx = r.left + (o.x + o.w / 2) * s, cy = r.top + (o.y + o.h / 2) * s;
+      let a = Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI + 90; if (a > 180) a -= 360;
+      st.r = Math.abs(a) < 3 ? 0 : Math.round(a);
+    } else {
+      if (k.indexOf('e') >= 0) st.w = Math.max(60, o.w + dx);
+      if (k.indexOf('s') >= 0) st.h = Math.max(60, o.h + dy);
+      if (k.indexOf('w') >= 0) { st.w = Math.max(60, o.w - dx); st.x = o.x + o.w - st.w; }
+      if (k.indexOf('n') >= 0) { st.h = Math.max(60, o.h - dy); st.y = o.y + o.h - st.h; }
+    }
+    changed(); draw();
+  });
+  box.addEventListener('pointerup', () => drag = null);
+  window.addEventListener('resize', draw);
+  window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+  document.getElementById('bxsave').onclick = async () => {
+    try { await send('/admin/api/events/' + EVID + '/overlay/box', { x: Math.round(st.x), y: Math.round(st.y), w: Math.round(st.w), h: Math.round(st.h), r: Math.round(st.r), front: st.front }, msg); dirty = false; } catch (e) {}
+  };
+  document.getElementById('bxreset').onclick = () => { Object.assign(st, JSON.parse(root.dataset.win)); changed(); draw(); };
+  draw();
 })();`;
 
 async function eventPage(e, base) {
@@ -1090,7 +1189,7 @@ ${coverEditor({ ...DEFAULT_COVER, ...(e.cover || {}) }, `/admin/api/events/${e.i
 <div style="max-width:760px">${boothSettingsBlock({ ...(loadSettings().booth || {}), ...(e.booth || {}) }, `/admin/api/events/${e.id}/booth-settings`)}</div></div>
 <div class="panel" id="overlay" style="margin-top:20px"><h2><span class="step">6</span>Photo overlay <span style="font-weight:600;font-size:14px;color:var(--muted)">· 4 × 6 inch</span></h2>
 <p class="muted" style="margin:0 0 18px">A frame printed on every photo from this event – names, date, logo. Applies to new photos from now on.</p>
-${overlayBlock(e, listPhotos().find((p) => !p.overlay)?.id ? `/photos/${listPhotos().find((p) => !p.overlay).id}.jpg` : "", e.overlay?.file && OVERLAY_NAME.test(e.overlay.file) && fs.existsSync(path.join(OVERLAY_DIR, e.overlay.file)) ? await overlayWindow(e.overlay.file) : null)}</div>
+${overlayBlock(e, sampleOverlayPhoto(), hasOverlayFile(e) ? await overlayBox(e.overlay) : null, hasOverlayFile(e) ? await overlayWindow(e.overlay.file) : null)}</div>
 <div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">7</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
 ${photos.length ? `<div class="right"><a class="btn" href="/admin/events/${e.id}/zip">${ICON.download} Download all</a></div>` : ""}</div>
 ${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
@@ -1491,8 +1590,15 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
   app.post("/admin/api/events/:id/overlay/on", sameSiteJson, (req, res) => {
     if (updateEvent(req.params.id, res, (e) => { if (e.overlay) e.overlay.on = req.body?.on !== false; })) res.json({ ok: true, message: req.body?.on === false ? "Overlay off ✓" : "Overlay on ✓" });
   });
-  app.post("/admin/api/events/:id/overlay/fit", sameSiteJson, (req, res) => {
-    if (updateEvent(req.params.id, res, (e) => { if (e.overlay) e.overlay.fit = req.body?.fit !== false; })) res.json({ ok: true, message: "Saved ✓" });
+  app.post("/admin/api/events/:id/overlay/box", sameSiteJson, (req, res) => {
+    const box = cleanBox(req.body);
+    if (!box) return res.status(400).json({ error: "Please fill in X, Y, width, height and rotation with numbers." });
+    if (box.x + box.w < 60 || box.y + box.h < 60 || box.x > 1140 || box.y > 1740) return res.status(400).json({ error: "The photo box is off the 4×6. Drag it back onto the picture." });
+    let had = true;
+    if (updateEvent(req.params.id, res, (e) => { if (!e.overlay) had = false; else e.overlay.box = box; })) {
+      if (!had) return res.status(400).json({ error: "Upload an overlay first." });
+      res.json({ ok: true, message: "Layout saved ✓ – used from the next photo" });
+    }
   });
   app.post("/admin/api/events/:id/overlay/delete", sameSiteJson, (req, res) => {
     let old = null;
