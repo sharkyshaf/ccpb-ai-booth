@@ -1021,6 +1021,7 @@ const OVERLAY_CSS = `
 .cv .photo{position:absolute;object-fit:cover;transform-origin:center}
 .cv .photo.ph{display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#d9cfc4,#b9a48f);color:#fff;font-weight:700;font-size:12px;letter-spacing:.1em}
 .cv .frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cv .blurbg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(8px);transform:scale(1.08);z-index:0}
 .cv .box{position:absolute;z-index:5;border:2px solid #0080ff;cursor:move;transform-origin:center}
 .cv .box i{position:absolute;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #0080ff;margin:-7px}
 .cv .box i[data-h=nw]{left:0;top:0;cursor:nwse-resize}.cv .box i[data-h=ne]{right:0;top:0;margin-right:-7px;cursor:nesw-resize}
@@ -1062,7 +1063,7 @@ ${al("left", "Left", `<path d="M4 4v16"/><rect x="7" y="9" width="12" height="6"
 <div class="bxl">SIZE &amp; POSITION (PX)</div><div class="bxnum">${num("x", "X")}${num("y", "Y")}${num("w", "Width")}${num("h", "Height")}${num("r", "Rotation (°)")}</div>
 <div class="ovrow"><button class="btn" type="button" id="bxsave">Save layout</button><button class="btn ghost" type="button" id="bxreset">Reset to ${win ? "frame window" : "full 4×6"}</button><span class="msg" id="bxmsg"></span></div>
 <p class="muted" style="font-size:12.5px;margin:12px 0 0">The AI makes its picture in the box's shape and keeps faces clear of the parts the frame covers.</p>
-</div><div class="bxstage"><div class="cv">${sampleUrl ? `<img class="photo" src="${sampleUrl}" alt="">` : `<div class="photo ph">GUEST PHOTO</div>`}<img class="frame" src="/admin/overlay/${o.file}" alt=""${o.on === false ? ` style="opacity:.25"` : ""} id="ovimg">
+</div><div class="bxstage"><div class="cv">${sampleUrl ? `<img class="blurbg" src="${sampleUrl}" alt=""><img class="photo" src="${sampleUrl}" alt="">` : `<div class="photo ph">GUEST PHOTO</div>`}<img class="frame" src="/admin/overlay/${o.file}" alt=""${o.on === false ? ` style="opacity:.25"` : ""} id="ovimg">
 <div class="box"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i><i data-h="rot"></i></div></div>
 <div class="ovruler"><span>4 in wide</span><span>6 in tall</span></div></div></div></div>`;
 }

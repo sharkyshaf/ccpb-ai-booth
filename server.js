@@ -65,7 +65,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 50,
+    version: 51,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -521,7 +521,7 @@ const REF_RULES = (n) => `REFERENCE PICTURES: after the guests' photo there ${n 
 function framingRule(cover) {
   const top = Math.ceil(cover.top * 100) + 3;
   const bottom = Math.ceil(cover.bottom * 100) + 3;
-  return `FRAMING: this picture is printed inside a decorative frame that covers the top ${top}%${bottom > 5 ? ` and the bottom ${bottom}%` : ""} of it. Keep that area plain background. Every head, hijab, face and hand must be fully inside the uncovered part, with a little space above the tallest head.`;
+  return `FRAMING: this picture is printed inside a decorative frame that covers the top ${top}%${bottom > 5 ? ` and the bottom ${bottom}%` : ""} of it. Still fill the WHOLE picture edge to edge with the scene – the background (walls, flowers, fabric, sky…) continues right to every edge. Never leave white, blank or empty bands or borders. In the covered area put only background scenery. Every head, hijab, face and hand must be fully inside the uncovered part, with a little space above the tallest head.`;
 }
 
 async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, timeoutMs = 170_000, refs = [], aspect = "2:3") {
@@ -620,15 +620,18 @@ async function applyFrame(buffer, overlay = null) {
 }
 async function applyFrameNow(buffer, overlay) {
   if (overlay && (!overlay.full || overlay.front)) {
-    // Staff's photo box: photo cropped to the box, rotated, placed on a white 4x6, frame behind or in front.
+    // Staff's photo box: photo cropped to the box, rotated, placed on a blurred copy of itself (so no white gaps
+    // where the frame's window is bigger than the box), frame behind or in front.
     const { x, y, w, h, r } = overlay.box;
+    buffer = await cutWhiteBands(buffer);
     let photo = await sharp(buffer).rotate().resize(w, h, { fit: "cover" }).png().toBuffer();
     if (r) photo = await sharp(photo).rotate(r, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
     const m = await sharp(photo).metadata();
     const layer = await onCanvas(photo, m.width, m.height, Math.round(x + w / 2 - m.width / 2), Math.round(y + h / 2 - m.height / 2));
     const frame = await sharp(overlay.path).resize(1200, 1800, { fit: "fill" }).png().toBuffer();
     const layers = overlay.front ? [{ input: frame }, { input: layer }] : [{ input: layer }, { input: frame }];
-    return sharp({ create: { width: 1200, height: 1800, channels: 3, background: "#ffffff" } }).composite(layers).jpeg({ quality: 92 }).toBuffer();
+    const back = await sharp(buffer).rotate().resize(1200, 1800, { fit: "cover" }).blur(30).png().toBuffer();
+    return sharp(back).composite(layers).jpeg({ quality: 92 }).toBuffer();
   }
   let img = sharp(buffer).rotate().resize({ width: 1200, height: 1800, fit: "cover" });
   const framePath = overlay?.path || (fs.existsSync(FRAME_PATH) ? FRAME_PATH : null);
@@ -637,6 +640,24 @@ async function applyFrameNow(buffer, overlay) {
     img = sharp(await img.png().toBuffer()).composite([{ input: frame }]);
   }
   return img.jpeg({ quality: 92 }).toBuffer();
+}
+
+// Safety net: if the AI left a blank white band along an edge (it sometimes does when told the frame covers part
+// of the picture), cut it off so the photo still fills its box. Only plain white bands up to 35% of a side are cut.
+async function cutWhiteBands(buffer) {
+  try {
+    const src = await sharp(buffer).rotate().toBuffer({ resolveWithObject: true });
+    const { data, info } = await sharp(src.data).trim({ background: "#ffffff", threshold: 12 }).toBuffer({ resolveWithObject: true });
+    const W = src.info.width, H = src.info.height;
+    const left = -(info.trimOffsetLeft || 0), top = -(info.trimOffsetTop || 0);
+    const right = W - left - info.width, bottom = H - top - info.height;
+    const cut = [left / W, right / W, top / H, bottom / H];
+    if (cut.every((c) => c < 0.01) || cut.some((c) => c > 0.35)) return src.data; // nothing to cut, or not a band
+    console.log(`[frame] cut white bands from the AI picture (l ${left}, r ${right}, t ${top}, b ${bottom} px)`);
+    return data;
+  } catch {
+    return buffer;
+  }
 }
 
 // Put an image at (left, top) on a see-through 1200x1800 layer, cutting off whatever hangs outside the print.
