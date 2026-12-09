@@ -63,18 +63,50 @@ export const saveSettings = (settings) => writeJsonSafely(SETTINGS_FILE, setting
 
 // ---------- Events ----------
 // Each event: { id, name, date "YYYY-MM-DD", start "HH:MM", end "HH:MM", location, notes,
-//   albumOn, albumToken, cover: {...same fields as DEFAULT_COVER}, createdAt }
+//   albumOn, albumToken, code (short booth code, e.g. "MAS27"), cover: {...same fields as DEFAULT_COVER}, createdAt }
 // Times are Malaysia time. An end time earlier than the start means it ends after midnight.
 const EVENTS_FILE = path.join(DATA_DIR, "events.json");
 export function loadEvents() {
+  let events;
   try {
-    return JSON.parse(fs.readFileSync(EVENTS_FILE, "utf8"));
+    events = JSON.parse(fs.readFileSync(EVENTS_FILE, "utf8"));
   } catch {
     return []; // no events yet
   }
+  // Events made before booth codes existed get one now (saved once).
+  if (events.some((e) => !e.code)) {
+    for (const e of events) if (!e.code) e.code = newEventCode(e.name, events);
+    saveEvents(events);
+  }
+  return events;
 }
 export const saveEvents = (events) => writeJsonSafely(EVENTS_FILE, events);
 export const newEventId = () => crypto.randomBytes(4).toString("hex");
+// Booth codes: the short part of the event's booth link, e.g. ai.cetakcetakphotobooth.com/MAS27
+// Words the site already uses can't be codes.
+export const RESERVED_CODES = new Set(["ADMIN", "ALBUM", "API", "P", "PHOTOS", "COVER", "INDEX", "MANIFEST", "LOGO", "FAVICON", "ROBOTS", "HEALTH"]);
+export const CODE_RE = /^[A-Z0-9]{3,12}$/;
+export const cleanCode = (v) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+export function newEventCode(name, events = []) {
+  const taken = new Set(events.map((e) => e.code));
+  const initials = String(name || "")
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter((w) => w && !["DAN", "AND", "THE", "OF", "DI", "MAJLIS"].includes(w))
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 4)
+    .padEnd(2, "E");
+  for (let i = 0; i < 500; i++) {
+    const code = initials + String(10 + crypto.randomInt(90));
+    if (!taken.has(code) && !RESERVED_CODES.has(code)) return code;
+  }
+  return "E" + crypto.randomBytes(3).toString("hex").toUpperCase();
+}
+export const eventByCode = (code) => {
+  const c = cleanCode(code);
+  return c ? loadEvents().find((e) => e.code === c) || null : null;
+};
 export const newAlbumToken = () => crypto.randomBytes(12).toString("base64url"); // long + random = can't be guessed
 
 export function eventTimes(e) {
@@ -90,8 +122,12 @@ export const BOOTH_EARLY_MS = 3 * 3600e3;
 export const BOOTH_LATE_MS = 3 * 3600e3;
 
 // Which event is on the booth right now (or null = no event, use the default cover).
-// Staff can also pick one by hand ("Use on booth now"); that lasts until 3 hours after it ends.
-export function boothEvent(now = Date.now()) {
+// code = the booth was opened with an event's own link (ai.../MAS27): always that event.
+// Otherwise: staff can pick one by hand ("Use on booth now", lasts until 3 hours after it ends),
+// else the event whose time window is now.
+export function boothEvent(now = Date.now(), code = "") {
+  const byCode = code ? eventByCode(code) : null;
+  if (byCode) return byCode;
   const events = loadEvents();
   const pinned = events.find((e) => e.id === loadSettings().pinnedEventId);
   if (pinned && now <= eventTimes(pinned).end + BOOTH_LATE_MS) return pinned;
@@ -104,7 +140,7 @@ export function boothEvent(now = Date.now()) {
 }
 
 // The cover the booth should show right now.
-export function boothCover() {
-  const ev = boothEvent();
+export function boothCover(code = "") {
+  const ev = boothEvent(Date.now(), code);
   return ev ? { ...DEFAULT_COVER, ...(ev.cover || {}) } : loadSettings().cover;
 }

@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, loadVisibleThemes, loadEvents, boothEvent, boothCover } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, loadVisibleThemes, loadEvents, boothEvent, boothCover, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,7 +64,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 26,
+    version: 27,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -130,9 +130,19 @@ app.post("/api/unlock", (req, res) => {
 // Everything the booth screen needs: the looks guests can pick, and the event cover.
 app.get("/api/themes", (req, res) => {
   const themes = loadVisibleThemes().map(({ id, name, subtitle, maxPeople }) => ({ id, name, subtitle, maxPeople }));
-  const { image, ...coverText } = boothCover(); // the live event's cover, or the default one
+  // ?event=MAS27 when the booth was opened with an event's own link
+  const code = String(req.query.event || "");
+  const { image, ...coverText } = boothCover(code); // that event's / the live event's cover, or the default one
+  const ev = boothEvent(Date.now(), code);
   res.set("Cache-Control", "no-store");
-  res.json({ themes, cover: { ...coverText, imageUrl: image ? `/cover/${image}` : null }, demoMode: DEMO_MODE, locked: !boothUnlocked(req) });
+  res.json({
+    themes,
+    cover: { ...coverText, imageUrl: image ? `/cover/${image}` : null },
+    event: ev ? { name: ev.name, code: ev.code, fixed: !!(code && ev.code === cleanCode(code)) } : null,
+    codeNotFound: !!code && !eventByCode(code),
+    demoMode: DEMO_MODE,
+    locked: !boothUnlocked(req),
+  });
 });
 
 let inFlight = 0; // photos being made right now
@@ -142,8 +152,8 @@ app.post("/api/generate", async (req, res) => {
   res.on("close", () => inFlight--);
   if (!boothUnlocked(req)) return res.status(401).json({ error: "This booth is locked. Staff: enter the booth PIN.", locked: true });
   try {
-    const { image, themeId, people, model } = req.body || {};
-    const eventId = boothEvent()?.id || null; // which event this photo belongs to (decided when it was taken)
+    const { image, themeId, people, model, eventCode } = req.body || {};
+    const eventId = boothEvent(Date.now(), String(eventCode || ""))?.id || null; // which event this photo belongs to (decided when it was taken)
     const pickedModel = ALLOWED_MODELS.includes(model) ? model : null; // only side-by-side tests pick a model
     let useModel = pickedModel || OPENROUTER_MODEL;
     let usedFallback = false;
@@ -280,6 +290,15 @@ document.getElementById('yes').onclick = async () => {
 
 // ---------- Staff dashboard (/admin) – see admin.js ----------
 mountAdmin(app, { adminPassword: ADMIN_PASSWORD, baseRules: BASE_RULES, publicUrl: PUBLIC_URL });
+
+// An event's own booth link: ai.cetakcetakphotobooth.com/MAS27 → the booth, fixed to that event.
+app.get("/:code", (req, res, next) => {
+  const code = cleanCode(req.params.code);
+  if (!CODE_RE.test(code) || RESERVED_CODES.has(code) || code !== req.params.code.toUpperCase()) return next();
+  if (!eventByCode(code)) return res.status(404).send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:Montserrat,sans-serif;background:#E7E6E7;text-align:center;padding:60px 20px"><h2>No event with code ${escapeHtml(code)}</h2><p>Check the booth link in the dashboard (Events → the event → Booth).</p><p><a href="/">Open the booth without an event</a></p></body>`);
+  res.set("Cache-Control", "no-store");
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+});
 
 // ---------- AI call ----------
 // Worth trying the backup model? Not for key or credit problems (the backup would fail the same way).

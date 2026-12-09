@@ -12,6 +12,7 @@ import {
   PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
   loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
+  newEventCode, cleanCode, CODE_RE, RESERVED_CODES,
 } from "./store.js";
 
 const TIME_ZONE = "Asia/Kuala_Lumpur";
@@ -715,7 +716,7 @@ const countdown = (e) => {
   return `<span class="cd" data-start="${start}" data-end="${end}"></span>`;
 };
 
-function eventsPage() {
+function eventsPage(base) {
   const now = Date.now();
   const onBooth = boothEvent();
   const counts = new Map();
@@ -726,7 +727,7 @@ function eventsPage() {
   const card = (e) => {
     const n = counts.get(e.id) || 0;
     return `<a class="panel ev" href="/admin/events/${e.id}">
-<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}${onBooth?.id === e.id ? `<span class="tag on">On the booth now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}</div>
+<div class="evtop"><h2>${escapeHtml(e.name)}</h2>${countdown(e)}<span class="tag code">Booth link /${escapeHtml(e.code)}</span>${onBooth?.id === e.id ? `<span class="tag on">On the main booth address now</span>` : ""}${e.albumOn ? `<span class="tag">Album shared</span>` : ""}</div>
 <div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
 <div class="muted">${n} photo${n === 1 ? "" : "s"} · open ›</div></a>`;
   };
@@ -737,11 +738,12 @@ function eventsPage() {
 .ev{display:block;text-decoration:none;color:inherit;margin-bottom:12px}
 .ev:hover{box-shadow:0 6px 20px rgba(0,0,0,.12)}
 .evtop{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:6px}
+.tag.code{background:#fff;border:1.5px solid var(--line);color:var(--ink);letter-spacing:.03em}
 h3.grp{font:700 13px "Montserrat",sans-serif;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:26px 0 10px}
 </style>
 ${pageHead("Events", "Each event has its own start screen, photos and shareable album.", `<a class="btn" href="/admin/events/new">+ New event</a>`)}
-<div class="note">The booth switches to an event by itself, from <b>3 hours before</b> it starts until <b>3 hours after</b> it ends. In that time it shows the event's start screen and puts new photos in the event.
-Right now the booth is showing: <b>${onBooth ? escapeHtml(onBooth.name) : "the default cover (no event)"}</b>.</div>
+<div class="note"><b>Each event has its own booth link</b>, e.g. <b>${escapeHtml(base.replace(/^https?:\/\//, ""))}/${escapeHtml(loadEvents()[0]?.code || "MAS27")}</b>. Open it on the Roam and that booth stays on that event – so two Roams can run two events at the same time. Find the link (and a QR to scan) inside each event.<br>
+The main address without a code still works: it switches to an event by itself from <b>3 hours before</b> it starts until <b>3 hours after</b> it ends. Right now it shows: <b>${onBooth ? escapeHtml(onBooth.name) : "the normal start screen (no event)"}</b>.</div>
 <h3 class="grp">Coming up &amp; live</h3>${coming.map(card).join("") || `<p class="muted">No upcoming events. Press “+ New event”.</p>`}
 ${past.length ? `<h3 class="grp">Past</h3>${past.map(card).join("")}` : ""}`
   );
@@ -784,13 +786,15 @@ async function eventPage(e, base) {
   const pinned = loadSettings().pinnedEventId === e.id;
   const albumUrl = `${base}/album/${e.albumToken}`;
   const qr = e.albumOn ? await QRCode.toDataURL(albumUrl, { margin: 1, width: 360 }) : "";
+  const boothUrl = `${base}/${e.code}`;
+  const boothQr = await QRCode.toDataURL(boothUrl, { margin: 1, width: 360 });
   const { start, end } = eventTimes(e);
   const autoFrom = new Date(start - BOOTH_EARLY_MS), autoTo = new Date(end + BOOTH_LATE_MS);
   const loose = listPhotos().filter((p) => !p.eventId && (p.day === e.date || (p.date >= autoFrom && p.date <= autoTo)));
 
   const boothNote = onBooth
-    ? `<b>On the booth now</b>${pinned ? " (you picked it)" : " (automatic – it's event time)"}. New photos go into this event.`
-    : `The booth switches to this event by itself from ${escapeHtml(dayLabel(autoFrom))} ${escapeHtml(timeLabel(autoFrom))}.`;
+    ? `The main address (no code) is on this event now${pinned ? " – you picked it" : " – it's event time"}.`
+    : `The main address (no code) switches to this event by itself from ${escapeHtml(dayLabel(autoFrom))} ${escapeHtml(timeLabel(autoFrom))}.`;
 
   return page(
     e.name,
@@ -809,15 +813,23 @@ async function eventPage(e, base) {
 .loose{background:#f4ecdf;border-radius:12px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 4px;font-size:14px}
 </style>
 <a class="back" href="/admin/events">‹ All events</a>
-<div class="evhead"><h1>${escapeHtml(e.name)}</h1>${countdown(e)}${onBooth ? `<span class="tag on">On the booth now</span>` : ""}</div>
+<div class="evhead"><h1>${escapeHtml(e.name)}</h1>${countdown(e)}${onBooth ? `<span class="tag on">On the main booth address now</span>` : ""}</div>
 <div class="muted">${escapeHtml(eventWhen(e))}${e.location ? ` · ${escapeHtml(e.location)}` : ""}</div>
 <div class="cols">
 <div class="panel"><h2><span class="step">1</span>Event details</h2>${eventForm(e)}
 <div class="actions"><button class="btn" id="save">Save details</button><span class="msg" id="msg"></span><span style="flex:1"></span><button class="btn danger" id="del">Delete event</button></div></div>
 <div class="side">
-<div class="panel"><h2><span class="step">2</span>Booth &amp; start screen</h2><p style="margin:4px 0 12px;font-size:14px">${boothNote}</p>
-<div class="actions" style="margin-top:0">${pinned ? `<button class="btn ghost" id="unpin">Stop using it now</button>` : onBooth ? "" : `<button class="btn ghost" id="pin">Use on booth now</button>`}
-<a class="btn" href="/admin/events/${e.id}/cover">Edit start screen</a><span class="msg" id="bmsg"></span></div></div>
+<div class="panel"><h2><span class="step">2</span>Booth &amp; start screen</h2>
+<p class="muted" style="margin:4px 0 0">Open this link on the Roam (scan the QR with it, or type it in Chrome). That booth then stays on this event, even if another event is on at the same time. Before the next job, open the next event's link.</p>
+<div class="linkbox"><input type="text" id="boothUrl" readonly value="${escapeHtml(boothUrl)}"><button class="btn ghost" id="bcopy">Copy</button><a class="btn ghost" href="/${escapeHtml(e.code)}" target="_blank" rel="noopener">Open</a></div>
+<img class="qr" src="${boothQr}" alt="QR code for the booth link">
+<label for="code" style="margin-top:4px">Booth code <small>– 3 to 12 letters/numbers, e.g. MAS27</small></label>
+<div class="linkbox" style="margin-top:0"><input type="text" id="code" maxlength="12" value="${escapeHtml(e.code)}" style="text-transform:uppercase"><button class="btn ghost" id="savecode">Change code</button></div>
+<p class="muted" style="margin:0 0 10px">Changing it makes the old link stop working.</p>
+<a class="btn" href="/admin/events/${e.id}/cover">Edit start screen</a>
+<p style="margin:16px 0 8px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)">${boothNote}</p>
+<div class="actions" style="margin-top:0">${pinned ? `<button class="btn ghost sm" id="unpin">Stop using it on the main address</button>` : onBooth ? "" : `<button class="btn ghost sm" id="pin">Use on the main address now</button>`}
+<span class="msg" id="bmsg"></span></div></div>
 <div class="panel"><h2><span class="step">3</span>Shareable album</h2>
 <p class="muted" style="margin:4px 0">A web page with all this event's photos, for the client or guests. Anyone with the link can see and download them.</p>
 <label class="switch"><input type="checkbox" id="albumOn" ${e.albumOn ? "checked" : ""}> Share album by link</label>
@@ -844,6 +856,11 @@ $('albumOn').onchange = async () => { try{ await send(api + '/album', { on: $('a
 if ($('copy')) $('copy').onclick = async () => { try{ await navigator.clipboard.writeText($('albumUrl').value); $('copy').textContent = 'Copied ✓'; }catch(e){ $('albumUrl').select(); } };
 if ($('newlink')) $('newlink').onclick = async () => { if (!(await ask({ title: 'Make a new album link?', text: 'The old link and QR code will stop working for everyone who has them.', ok: 'Make new link', danger: true }))) return;
   try{ await send(api + '/album', { newLink: true }, $('amsg')); location.reload(); }catch(e){} };
+$('bcopy').onclick = async () => { try{ await navigator.clipboard.writeText($('boothUrl').value); $('bcopy').textContent = 'Copied ✓'; }catch(e){ $('boothUrl').select(); } };
+$('savecode').onclick = async () => {
+  const code = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!(await ask({ title: 'Change booth code to ' + code + '?', text: 'The booth link becomes …/' + code + '. Any Roam still on the old link must open the new one.', ok: 'Change code' }))) return;
+  try{ await send(api + '/code', { code }, $('bmsg')); location.reload(); }catch(e){} };
 if ($('claim')) $('claim').onclick = async () => { try{ await send(api + '/claim', {}, $('cmsg')); location.reload(); }catch(e){} };
 </script>`
   );
@@ -983,7 +1000,7 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
   // ----- Events -----
   const base = (req) => publicUrl || `${req.protocol}://${req.get("host")}`;
   const findEvent = (id) => loadEvents().find((e) => e.id === id);
-  app.get("/admin/events", (req, res) => res.send(eventsPage()));
+  app.get("/admin/events", (req, res) => res.send(eventsPage(base(req))));
   app.get("/admin/events/new", (req, res) => res.send(newEventPage()));
   app.get("/admin/events/:id", async (req, res, next) => {
     const e = findEvent(req.params.id);
@@ -1036,6 +1053,7 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
       ...ev,
       albumOn: false,
       albumToken: newAlbumToken(),
+      code: newEventCode(ev.name, loadEvents()),
       cover: { ...loadSettings().cover, topLine: "Cetak Cetak Photobooth", title: ev.name, tagline: nice },
       createdAt: new Date().toISOString(),
     };
@@ -1048,6 +1066,14 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     const { ev, error } = validateEvent(req.body || {});
     if (error) return res.status(400).json({ error });
     if (updateEvent(req.params.id, res, (e) => Object.assign(e, ev))) res.json({ ok: true, message: "Saved ✓" });
+  });
+
+  app.post("/admin/api/events/:id/code", sameSiteJson, (req, res) => {
+    const code = cleanCode(req.body?.code);
+    if (!CODE_RE.test(code)) return res.status(400).json({ error: "Use 3 to 12 letters or numbers (no spaces)." });
+    if (RESERVED_CODES.has(code)) return res.status(400).json({ error: "That word is used by the website. Pick another code." });
+    if (loadEvents().some((e) => e.code === code && e.id !== req.params.id)) return res.status(409).json({ error: "Another event already uses that code." });
+    if (updateEvent(req.params.id, res, (e) => (e.code = code))) res.json({ ok: true, message: "Saved ✓" });
   });
 
   app.post("/admin/api/events/:id/delete", sameSiteJson, (req, res) => {

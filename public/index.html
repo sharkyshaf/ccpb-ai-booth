@@ -163,8 +163,10 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 
 // Load the looks + event cover. Called at start-up and every time the booth returns to the
 // start screen, so changes made in the dashboard appear from the next guest without a reload.
+// Opened with an event's own link (e.g. /MAS27)? Then this booth always uses that event.
+const EVENT_CODE = (/^\/([A-Za-z0-9]{3,12})\/?$/.exec(location.pathname) || [])[1] || '';
 async function loadBooth(){
-  const r = await fetch('/api/themes', { cache: 'no-store' }); const d = await r.json();
+  const r = await fetch('/api/themes' + (EVENT_CODE ? '?event=' + encodeURIComponent(EVENT_CODE) : ''), { cache: 'no-store' }); const d = await r.json();
   state.themes = d.themes;
   document.getElementById('demo').style.display = d.demoMode ? 'block' : 'none';
   document.getElementById('themeList').innerHTML = d.themes.map(t =>
@@ -260,7 +262,7 @@ async function generate(){
   }, 1000);
   try{
     const r = await fetch('/api/generate', { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ image: state.lastPhoto, themeId: state.theme.id, people: state.people }) });
+      body: JSON.stringify({ image: state.lastPhoto, themeId: state.theme.id, people: state.people, eventCode: EVENT_CODE }) });
     const d = await r.json();
     if (d.locked) { stopCam(); return showLock(); }
     if (!r.ok) throw new Error(d.error || 'Something went wrong.');
