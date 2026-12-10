@@ -78,7 +78,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 53,
+    version: 54,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -534,7 +534,7 @@ app.get("/:code", (req, res, next) => {
   const code = cleanCode(req.params.code);
   if (!CODE_RE.test(code) || RESERVED_CODES.has(code) || code !== req.params.code.toUpperCase()) return next();
   if (!boothUnlocked(req)) return res.redirect(302, MAIN_SITE);
-  if (!eventByCode(code)) return res.status(404).send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><body style="font-family:Montserrat,sans-serif;background:#E7E6E7;text-align:center;padding:60px 20px"><h2>No event with code ${escapeHtml(code)}</h2><p>Check the booth link in the dashboard (Events → the event → Booth).</p><p><a href="/">Open the booth without an event</a></p></body>`);
+  if (!eventByCode(code)) return res.status(404).send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><body style="font-family:Montserrat,sans-serif;background:#E7E6E7;text-align:center;padding:60px 20px"><h2>No event with code ${escapeHtml(code)}</h2><p>Check the booth link in the dashboard (Events → the event → Booth).</p></body>`);
   res.set("Cache-Control", "no-store");
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
