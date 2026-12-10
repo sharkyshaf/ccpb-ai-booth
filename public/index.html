@@ -73,6 +73,7 @@
   #s-start.light{color:#fff} #s-start.light .eyebrow,#s-start.light .tagline{color:rgba(255,255,255,.85)}
   #s-start.light .btn{background:#fff;color:var(--ink)}
   #s-start .btn{animation:breathe 2.8s ease-in-out infinite}
+  #s-start .btn.placed{position:absolute;translate:-50% -50%;margin:0;z-index:2;white-space:nowrap}
   @keyframes breathe{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(176,141,87,.0)}50%{transform:scale(1.035);box-shadow:0 0 0 2.2vw rgba(176,141,87,.18)}}
   #s-start .cover-txt > *{animation:rise .9s ease both}
   #s-start .cover-txt > :nth-child(2){animation-delay:.12s} #s-start .cover-txt > :nth-child(3){animation-delay:.24s} #s-start .cover-txt > :nth-child(4){animation-delay:.36s}
@@ -221,6 +222,10 @@ function applyCover(c){
   document.getElementById('coverTag').textContent = c.tagline || '';
   document.getElementById('coverBtn').textContent = c.buttonText || 'Tap to start';
   s.classList.toggle('light', c.textStyle === 'light'); s.classList.toggle('dark', c.textStyle !== 'light');
+  // Tap to start: under the text, or where staff dragged it (% of the screen)
+  const btn = document.getElementById('coverBtn');
+  if (c.btn && typeof c.btn.x === 'number'){ s.appendChild(btn); btn.classList.add('placed'); btn.style.left = c.btn.x + '%'; btn.style.top = c.btn.y + '%'; }
+  else { s.querySelector('.cover-txt').appendChild(btn); btn.classList.remove('placed'); btn.style.left = btn.style.top = ''; }
   const cl = document.getElementById('clientLogo');
   if (c.logo === 'client' && c.logoUrl){ if (cl.getAttribute('src') !== c.logoUrl) cl.src = c.logoUrl; s.dataset.logo = 'client'; }
   else s.dataset.logo = c.logo === 'none' ? 'none' : 'ours';

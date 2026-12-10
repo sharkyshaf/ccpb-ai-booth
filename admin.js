@@ -400,6 +400,7 @@ function page(title, active, body) {
 <style>
 :root{--bg:#E7E6E7;--card:#fff;--ink:#1d1b1c;--muted:#6d6a6c;--line:#d3d1d3;--gold:#b08d57;--ok:#2f7a4a;--bad:#a1342d}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:"Montserrat",system-ui,sans-serif;padding:0 16px 110px}
 .wrap{max-width:1200px;margin:0 auto}
 .topbar{background:#fff;margin:0 -16px 26px;padding:0 16px;box-shadow:0 1px 0 var(--line),0 4px 16px rgba(0,0,0,.04)}
@@ -595,7 +596,9 @@ const COVER_CSS = `
 .preview .eb{letter-spacing:.3em;text-transform:uppercase;font-size:9px;opacity:.75;margin-bottom:6px}
 .preview .ti{font-weight:600;font-size:32px;line-height:1.05;white-space:pre-line}.preview .ti:empty{display:none}
 .preview .tg{font-style:italic;font-size:14px;opacity:.8;margin-top:6px}
-.preview .bt{margin-top:14px;border-radius:999px;padding:9px 22px;font-weight:700;font-size:12px}
+.preview .bt{margin-top:14px;border-radius:999px;padding:9px 22px;font-weight:700;font-size:12px;cursor:grab;touch-action:none;user-select:none;white-space:nowrap}
+.preview .bt.placed{position:absolute;translate:-50% -50%;margin:0;z-index:3;box-shadow:0 0 0 2px #0080ff}
+.preview .bt.dragging{cursor:grabbing}
 .preview.dark{color:#1d1b1c} .preview.dark .bt{background:#1d1b1c;color:#fff}
 .preview.light{color:#fff} .preview.light .bt{background:#fff;color:#1d1b1c}
 .preview.dark.has-img .shade{background:linear-gradient(to bottom,rgba(231,230,231,.75) 0%,rgba(231,230,231,0) 22%),linear-gradient(to top,rgba(231,230,231,.92) 0%,rgba(231,230,231,.55) 40%,rgba(231,230,231,0) 70%)}
@@ -616,7 +619,9 @@ function coverEditor(c, saveUrl) {
   return `<div class="cvcols">
 <div><div id="cv-pv" class="preview ${escapeHtml(c.textStyle)}${imgUrl || vidUrl ? " has-img" : ""}" style="${imgUrl ? `background-image:url('${imgUrl}')` : ""}">
 <video id="cv-vid" muted loop playsinline autoplay ${vidUrl ? `src="${vidUrl}"` : ""}></video><div class="shade"></div><img class="logo day" src="/logo-day.png" alt=""><img class="logo night" src="/logo-night.png" alt=""><img class="logo client" id="cv-clogo" alt="" ${c.logoFile ? `src="/cover/${c.logoFile}"` : ""}><div class="txt"><div class="eb" id="cv-pvTop"></div><div class="ti" id="cv-pvTitle"></div><div class="tg" id="cv-pvTag"></div><div class="bt" id="cv-pvBtn"></div></div></div>
-<p class="muted" style="text-align:center">Preview (the Roam screen)</p></div>
+<p class="muted" style="text-align:center;margin-bottom:6px">Preview (the Roam screen)</p>
+<p class="cvhint" style="text-align:center">Drag the <b>Tap to start</b> button to move it.</p>
+<p style="text-align:center;margin:8px 0 0"><button class="btn ghost sm" id="cv-btnback" type="button" hidden>Put the button back under the text</button></p></div>
 <div>
 <label>Background photo <small>– portrait works best, e.g. 1080×1920 or bigger</small></label>
 <div class="cvfile"><input type="file" id="cv-file" accept="image/*"><button class="btn ghost sm" id="cv-remove" type="button" ${imgUrl ? "" : "hidden"}>Remove photo</button></div>
@@ -643,11 +648,30 @@ function coverEditor(c, saveUrl) {
 (function(){
 const saved = ${jsonForScript(c)}, defaults = ${jsonForScript(DEFAULT_COVER)};
 const $ = (id) => document.getElementById('cv-' + id), pv = $('pv');
-let newImage = null, removeImage = false, newVideo = null, removeVideo = false, uploading = false, newLogo = null;
+let newImage = null, removeImage = false, newVideo = null, removeVideo = false, uploading = false, newLogo = null, btnPos = null;
+// Tap to start button: drag it on the preview; position saved in % of the screen (centre of the button)
+const pvBtn = $('pvBtn');
+function placeBtn(){
+  pvBtn.classList.toggle('placed', !!btnPos); $('btnback').hidden = !btnPos;
+  pvBtn.style.left = btnPos ? btnPos.x + '%' : ''; pvBtn.style.top = btnPos ? btnPos.y + '%' : '';
+}
+pvBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); pvBtn.setPointerCapture(e.pointerId); pvBtn.classList.add('dragging');
+  const move = (ev) => {
+    const r = pv.getBoundingClientRect(), cl = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    btnPos = { x: Math.round(cl((ev.clientX - r.left) / r.width * 100, 12, 88) * 10) / 10, y: Math.round(cl((ev.clientY - r.top) / r.height * 100, 4, 96) * 10) / 10 };
+    placeBtn();
+  };
+  move(e);
+  pvBtn.onpointermove = move;
+  pvBtn.onpointerup = () => { pvBtn.onpointermove = null; pvBtn.classList.remove('dragging'); $('msg').className = 'msg'; $('msg').textContent = 'Button moved – press Save start screen.'; };
+});
+$('btnback').onclick = () => { btnPos = null; placeBtn(); $('msg').className = 'msg'; $('msg').textContent = 'Button goes back under the text – press Save start screen.'; };
 const vid = $('vid');
 function fill(c){ $('topLine').value = c.topLine; $('title').value = c.title; $('tagline').value = c.tagline; $('buttonText').value = c.buttonText;
   document.querySelector('input[name=cv-ts][value=' + (c.textStyle === 'light' ? 'light' : 'dark') + ']').checked = true;
-  document.querySelector('input[name=cv-logo][value=' + (['client', 'none'].includes(c.logo) ? c.logo : 'ours') + ']').checked = true; draw(); }
+  document.querySelector('input[name=cv-logo][value=' + (['client', 'none'].includes(c.logo) ? c.logo : 'ours') + ']').checked = true;
+  btnPos = c.btn && typeof c.btn.x === 'number' ? { x: c.btn.x, y: c.btn.y } : null; placeBtn(); draw(); }
 function logoMode(){ return document.querySelector('input[name=cv-logo]:checked').value; }
 function style(){ return document.querySelector('input[name=cv-ts]:checked').value; }
 function draw(){
@@ -718,7 +742,7 @@ $('save').onclick = async () => {
   $('save').disabled = true;
   try{
     await send(${jsonForScript(saveUrl)}, { topLine: $('topLine').value, title: $('title').value, tagline: $('tagline').value,
-      buttonText: $('buttonText').value, textStyle: style(), image: newImage || undefined, removeImage, video: newVideo || undefined, removeVideo, logo: logoMode(), logoImage: newLogo || undefined }, $('msg'));
+      buttonText: $('buttonText').value, textStyle: style(), image: newImage || undefined, removeImage, video: newVideo || undefined, removeVideo, logo: logoMode(), logoImage: newLogo || undefined, btn: btnPos }, $('msg'));
     newImage = null; removeImage = false; newVideo = null; removeVideo = false; newLogo = null; $('file').value = ''; $('vfile').value = ''; $('lfile').value = '';
   }catch(e){} finally{ $('save').disabled = false; }
 };
@@ -1340,6 +1364,10 @@ async function buildCover(b, old) {
     cover.logoFile = name;
   }
   if (cover.logo === "client" && !cover.logoFile) cover.logo = "ours";
+  if ("btn" in b) {
+    const x = Number(b.btn?.x), y = Number(b.btn?.y);
+    cover.btn = b.btn && Number.isFinite(x) && Number.isFinite(y) ? { x: Math.min(95, Math.max(5, x)), y: Math.min(98, Math.max(2, y)) } : null;
+  }
   if (typeof b.image === "string" && b.image.startsWith("data:image/")) {
     const input = Buffer.from(b.image.split(",")[1] || "", "base64");
     const name = `cover-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.jpg`;

@@ -57,6 +57,7 @@ export const DEFAULT_COVER = {
   buttonText: "Tap to start",
   textStyle: "dark", // "dark" text for light photos, "light" text for dark photos
   logo: "ours", // "ours" (Cetak Cetak Photobooth), "client" (logoFile), "none" (white label)
+  btn: null, // Tap to start button position {x, y} in % of the screen (centre of the button); null = under the text
   logoFile: null, // client's logo, file name in ASSET_DIR, e.g. logo-1733650000000-a1b2c3.png
 };
 
