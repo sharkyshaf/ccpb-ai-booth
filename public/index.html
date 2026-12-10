@@ -60,6 +60,7 @@
   #s-start .bgvid.on{opacity:1}
   #s-start .cover-txt{position:relative;display:flex;flex-direction:column;align-items:center}
   #s-start #coverTitle{white-space:pre-line}
+  #s-start #coverTitle:empty{display:none}
   #s-start:not(.has-img){justify-content:center;padding-bottom:5vh}
   #s-start.has-img.dark .shade{background:linear-gradient(to bottom,rgba(231,230,231,.75) 0%,rgba(231,230,231,0) 22%),linear-gradient(to top,rgba(231,230,231,.93) 0%,rgba(231,230,231,.55) 38%,rgba(231,230,231,0) 68%)}
   #s-start.has-img.light .shade{background:linear-gradient(to bottom,rgba(20,18,19,.55) 0%,rgba(20,18,19,0) 22%),linear-gradient(to top,rgba(20,18,19,.72) 0%,rgba(20,18,19,.35) 38%,rgba(20,18,19,0) 68%)}
@@ -216,7 +217,7 @@ function applyCover(c){
   syncVideo();
   const s = document.getElementById('s-start');
   document.getElementById('coverTop').textContent = c.topLine || '';
-  document.getElementById('coverTitle').textContent = c.title || 'AI Portrait\nStudio';
+  document.getElementById('coverTitle').textContent = c.title ?? 'AI Portrait\nStudio'; // empty title = none
   document.getElementById('coverTag').textContent = c.tagline || '';
   document.getElementById('coverBtn').textContent = c.buttonText || 'Tap to start';
   s.classList.toggle('light', c.textStyle === 'light'); s.classList.toggle('dark', c.textStyle !== 'light');

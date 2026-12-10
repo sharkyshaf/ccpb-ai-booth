@@ -593,7 +593,7 @@ const COVER_CSS = `
 .cvbar i{display:block;height:100%;width:0;background:var(--ink);transition:width .2s}
 .preview .txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:0 18px 16%;text-align:center}
 .preview .eb{letter-spacing:.3em;text-transform:uppercase;font-size:9px;opacity:.75;margin-bottom:6px}
-.preview .ti{font-weight:600;font-size:32px;line-height:1.05;white-space:pre-line}
+.preview .ti{font-weight:600;font-size:32px;line-height:1.05;white-space:pre-line}.preview .ti:empty{display:none}
 .preview .tg{font-style:italic;font-size:14px;opacity:.8;margin-top:6px}
 .preview .bt{margin-top:14px;border-radius:999px;padding:9px 22px;font-weight:700;font-size:12px}
 .preview.dark{color:#1d1b1c} .preview.dark .bt{background:#1d1b1c;color:#fff}
@@ -631,7 +631,7 @@ function coverEditor(c, saveUrl) {
 <div class="cvfile" id="cv-lrow" style="margin-top:10px" hidden><input type="file" id="cv-lfile" accept="image/png,image/jpeg,image/webp"><span class="cvhint" style="margin:0">PNG with a see-through background looks best</span></div>
 <p class="cvhint" id="cv-wl" style="color:#b54708;font-weight:600" hidden>⚠ The text below still says "Cetak Cetak". For a white-label event, change it to the client's wording.</p>
 <label for="cv-topLine">Small line at the top <small>– e.g. client or event name</small></label><input type="text" id="cv-topLine" maxlength="60">
-<label for="cv-title">Big title <small>– press Enter for a second line</small></label><textarea id="cv-title" maxlength="80" style="min-height:70px"></textarea>
+<label for="cv-title">Big title <small>– e.g. "AI Portrait Studio" · press Enter for a second line · leave empty for none</small></label><textarea id="cv-title" maxlength="80" style="min-height:70px"></textarea>
 <label for="cv-tagline">Tagline <small>– e.g. "Aiman &amp; Sofea · 12.12.2026"</small></label><input type="text" id="cv-tagline" maxlength="100">
 <label for="cv-buttonText">Button text</label><input type="text" id="cv-buttonText" maxlength="30">
 <label>Text colour</label>
@@ -1327,7 +1327,7 @@ async function buildCover(b, old) {
   const cover = {
     ...old,
     topLine: text(b.topLine, 60),
-    title: text(b.title, 80) || DEFAULT_COVER.title,
+    title: text(b.title, 80), // empty = no big title
     tagline: text(b.tagline, 100),
     buttonText: text(b.buttonText, 30) || DEFAULT_COVER.buttonText,
     textStyle: b.textStyle === "light" ? "light" : "dark",
