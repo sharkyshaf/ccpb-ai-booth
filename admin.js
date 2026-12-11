@@ -1043,9 +1043,8 @@ const OVERLAY_CSS = `
 .bxstage .ovruler{width:330px;max-width:100%}
 .cv{position:relative;aspect-ratio:2/3;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.16);user-select:none;touch-action:none}
 .cv .photo{position:absolute;object-fit:cover;transform-origin:center}
-.cv .photo.ph{display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#d9cfc4,#b9a48f);color:#fff;font-weight:700;font-size:12px;letter-spacing:.1em}
+.cv .photo.ph{display:flex;align-items:center;justify-content:center;background:#00d43a;color:#fff;font-weight:700;font-size:13px;letter-spacing:.14em}
 .cv .frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.cv .blurbg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(8px);transform:scale(1.08);z-index:0}
 .cv .box{position:absolute;z-index:5;border:2px solid #0080ff;cursor:move;transform-origin:center}
 .cv .box i{position:absolute;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #0080ff;margin:-7px}
 .cv .box i[data-h=nw]{left:0;top:0;cursor:nwse-resize}.cv .box i[data-h=ne]{right:0;top:0;margin-right:-7px;cursor:nesw-resize}
@@ -1057,8 +1056,7 @@ const OVERLAY_CSS = `
 
 const hasOverlayFile = (e) => OVERLAY_NAME.test(e.overlay?.file || "") && fs.existsSync(path.join(OVERLAY_DIR, e.overlay.file));
 // A recent photo made without an overlay, to preview frames on (dashboard only)
-const sampleOverlayPhoto = () => { const p = listPhotos().find((x) => !x.overlay); return p ? `/photos/${p.id}.jpg` : ""; };
-function overlayBlock(e, sampleUrl, box, win) {
+function overlayBlock(e, box, win) {
   const o = e.overlay && OVERLAY_NAME.test(e.overlay.file || "") && fs.existsSync(path.join(OVERLAY_DIR, e.overlay.file)) ? e.overlay : null;
   const tick = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
   const up = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 20h14"/></svg>`;
@@ -1087,7 +1085,7 @@ ${al("left", "Left", `<path d="M4 4v16"/><rect x="7" y="9" width="12" height="6"
 <div class="bxl">SIZE &amp; POSITION (PX)</div><div class="bxnum">${num("x", "X")}${num("y", "Y")}${num("w", "Width")}${num("h", "Height")}${num("r", "Rotation (°)")}</div>
 <div class="ovrow"><button class="btn" type="button" id="bxsave">Save layout</button><button class="btn ghost" type="button" id="bxreset">Reset to ${win ? "frame window" : "full 4×6"}</button><span class="msg" id="bxmsg"></span></div>
 <p class="muted" style="font-size:12.5px;margin:12px 0 0">The AI makes its picture in the box's shape and keeps faces clear of the parts the frame covers.</p>
-</div><div class="bxstage"><div class="cv">${sampleUrl ? `<img class="blurbg" src="${sampleUrl}" alt=""><img class="photo" src="${sampleUrl}" alt="">` : `<div class="photo ph">GUEST PHOTO</div>`}<img class="frame" src="/admin/overlay/${o.file}" alt=""${o.on === false ? ` style="opacity:.25"` : ""} id="ovimg">
+</div><div class="bxstage"><div class="cv"><div class="photo ph">AI PHOTO</div><img class="frame" src="/admin/overlay/${o.file}" alt=""${o.on === false ? ` style="opacity:.25"` : ""} id="ovimg">
 <div class="box"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i><i data-h="rot"></i></div></div>
 <div class="ovruler"><span>4 in wide</span><span>6 in tall</span></div></div></div></div>`;
 }
@@ -1256,7 +1254,7 @@ ${coverEditor({ ...DEFAULT_COVER, ...(e.cover || {}) }, `/admin/api/events/${e.i
 <div style="max-width:760px">${boothSettingsBlock({ ...(loadSettings().booth || {}), ...(e.booth || {}) }, `/admin/api/events/${e.id}/booth-settings`)}</div></div>
 <div class="panel" id="overlay" style="margin-top:20px"><h2><span class="step">6</span>Photo overlay <span style="font-weight:600;font-size:14px;color:var(--muted)">· 4 × 6 inch</span></h2>
 <p class="muted" style="margin:0 0 18px">A frame printed on every photo from this event – names, date, logo. Applies to new photos from now on.</p>
-${overlayBlock(e, sampleOverlayPhoto(), hasOverlayFile(e) ? await overlayBox(e.overlay) : null, hasOverlayFile(e) ? await overlayWindow(e.overlay.file) : null)}</div>
+${overlayBlock(e, hasOverlayFile(e) ? await overlayBox(e.overlay) : null, hasOverlayFile(e) ? await overlayWindow(e.overlay.file) : null)}</div>
 <div class="sechead"><h2 style="display:flex;align-items:center;gap:10px"><span class="step">7</span>Photos</h2><span class="muted">${photos.length} photo${photos.length === 1 ? "" : "s"} · tick the circle to choose several</span>
 ${photos.length ? `<div class="right"><a class="btn" href="/admin/events/${e.id}/zip">${ICON.download} Download all</a></div>` : ""}</div>
 ${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
