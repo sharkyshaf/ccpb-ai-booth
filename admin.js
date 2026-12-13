@@ -1,5 +1,5 @@
 // Staff dashboard at /admin (password protected): Events · All photos · AI looks · Start screen · Archive.
-// Browser asks for a username + password. Username can be anything; password = ADMIN_PASSWORD.
+// Browser asks for a username + password: ADMIN_USER (any username if unset) + ADMIN_PASSWORD. Wrong logins are limited.
 // Also the public event album at /album/<secret link> (only when staff switch sharing on).
 
 import fs from "node:fs";
@@ -60,6 +60,10 @@ function listPhotos() {
 }
 const photosOfEvent = (id) => listPhotos().filter((p) => p.eventId === id);
 const albumPhotos = photosOfEvent; // archived photos are not in PHOTO_DIR, so never in the album
+// The public album never shows a photo's real id (the real id is the guest's private key to delete it on /p/).
+// Each photo gets a stand-in id made from the album link, so a new album link also gives new stand-in ids.
+const albumAlias = (e, id) => crypto.createHmac("sha256", String(e.albumToken)).update(String(id)).digest("hex").slice(0, 16);
+const albumView = (e) => albumPhotos(e.id).map((p) => ({ ...p, id: albumAlias(e, p.id), realId: p.id, full: `/album/${e.albumToken}/photo/${albumAlias(e, p.id)}.jpg` }));
 
 // ---------- Archive (photos deleted by staff or by a guest's request) ----------
 // Archived photos live in DATA_DIR/deleted: hidden from the dashboard, album and guest link, but can be restored.
@@ -213,7 +217,7 @@ function photoCard(p, mode, thumbUrl) {
   const act = (cls, icon, label, attrs = "") => `<button type="button" class="act ${cls}" data-id="${p.id}" ${attrs}>${icon}<span>${label}</span></button>`;
   const dl = (href) => `<a class="act" href="${href}" download="cetakcetak-${p.id}.jpg">${ICON.download}<span>Download</span></a>`;
   const img = `<button class="open" data-id="${p.id}" aria-label="View photo"><img loading="lazy" src="${thumbUrl}" alt=""></button>`;
-  if (mode === "album") return `<figure data-id="${p.id}">${img}<div class="acts one">${dl(`/photos/${p.id}.jpg`)}</div></figure>`;
+  if (mode === "album") return `<figure data-id="${p.id}">${img}<div class="acts one">${dl(p.full)}</div></figure>`;
 
   const tick = `<button type="button" class="tick" data-id="${p.id}" aria-label="Select photo">${ICON.tick}</button>`;
   const title = escapeHtml(p.themeName || "AI portrait");
@@ -371,7 +375,7 @@ function sendZip(res, photos, fileName) {
   zip.pipe(res);
   for (const p of photos) {
     const stamp = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(p.date).replace(/:/g, "");
-    zip.file(path.join(PHOTO_DIR, `${p.id}.jpg`), { name: `${p.day}_${stamp}_${p.id}.jpg` });
+    zip.file(path.join(PHOTO_DIR, `${p.realId || p.id}.jpg`), { name: `${p.day}_${stamp}_${p.id}.jpg` });
   }
   zip.finalize();
 }
@@ -1308,7 +1312,7 @@ ${photos.length ? `<a class="btn" href="/album/${e.albumToken}/zip">Download all
 </header>
 <div class="grid">${photos.map((p) => photoCard(p, "album", `/album/${e.albumToken}/thumb/${p.id}`)).join("")}</div>
 <footer>Cetak Cetak Photobooth · <a href="https://cetakcetakphotobooth.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px">cetakcetakphotobooth.com</a></footer></div>
-${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: "" })))}
+${viewerBlock(photos.map((p) => ({ src: p.full, id: p.id, caption: "" })))}
 </body></html>`;
 }
 
@@ -1405,17 +1409,49 @@ function sameSiteJson(req, res, next) {
 }
 
 // ---------- Mount everything ----------
-export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
+export function mountAdmin(app, { adminPassword, adminUser, baseRules, publicUrl }) {
+  // Wrong logins: 10 per device per 15 min, and 50 in total per 15 min (so nobody can keep guessing by switching devices).
+  const LOGIN_LOCK_MS = 15 * 60 * 1000;
+  const loginFails = new Map(); // ip -> { count, since }
+  let allLoginFails = { count: 0, since: Date.now() };
+  const loginBlocked = (ip) => {
+    const now = Date.now();
+    if (now - allLoginFails.since > LOGIN_LOCK_MS) allLoginFails = { count: 0, since: now };
+    const f = loginFails.get(ip);
+    if (f && now - f.since > LOGIN_LOCK_MS) loginFails.delete(ip);
+    return (loginFails.get(ip)?.count || 0) >= 10 || allLoginFails.count >= 50;
+  };
+  const recordLoginFail = (ip) => {
+    const f = loginFails.get(ip) || { count: 0, since: Date.now() };
+    f.count++;
+    loginFails.set(ip, f);
+    allLoginFails.count++;
+    if (loginFails.size > 5000) loginFails.clear();
+  };
   app.use("/admin", (req, res, next) => {
     if (!adminPassword) {
       return res.status(503).send("Dashboard is switched off. Add ADMIN_PASSWORD in Railway → Variables, then Deploy.");
     }
     const [scheme, encoded] = String(req.get("authorization") || "").split(" ");
-    const given = scheme === "Basic" && encoded ? Buffer.from(encoded, "base64").toString().split(":").slice(1).join(":") : "";
+    const pair = scheme === "Basic" && encoded ? Buffer.from(encoded, "base64").toString() : "";
+    const user = pair.split(":")[0].trim().toLowerCase();
+    const given = pair.split(":").slice(1).join(":");
     const hash = (v) => crypto.createHash("sha256").update(v).digest();
-    if (given && crypto.timingSafeEqual(hash(given), hash(adminPassword))) return next();
-    res.set("WWW-Authenticate", 'Basic realm="Cetak Cetak Photobooth Dashboard", charset="UTF-8"');
-    res.status(401).send("Password needed.");
+    const askAgain = () => {
+      res.set("WWW-Authenticate", 'Basic realm="Cetak Cetak Photobooth Dashboard", charset="UTF-8"');
+      res.status(401).send("Password needed.");
+    };
+    if (!pair) return askAgain(); // first visit: the browser hasn't sent a login yet
+    if (loginBlocked(req.ip)) return res.status(429).send("Too many wrong logins. Please wait 15 minutes and try again.");
+    const userOk = !adminUser || crypto.timingSafeEqual(hash(user), hash(adminUser.trim().toLowerCase()));
+    const passOk = crypto.timingSafeEqual(hash(given), hash(adminPassword));
+    if (userOk && passOk) {
+      loginFails.delete(req.ip);
+      return next();
+    }
+    recordLoginFail(req.ip);
+    console.warn(`[admin] wrong login from ${req.ip}`);
+    askAgain();
   });
   for (const p of listPhotos()) if (p.deleteRequestedAt) archivePhoto(p.id, "guest");
   // Older guest deletions (before the 24h undo) get 24h from now, then everything past its time is deleted forever.
@@ -1817,20 +1853,31 @@ export function mountAdmin(app, { adminPassword, baseRules, publicUrl }) {
     const e = sharedEvent(req.params.token);
     if (!e) return notShared(res);
     res.set("Cache-Control", "no-store");
-    res.send(albumPage(e, albumPhotos(e.id)));
+    res.send(albumPage(e, albumView(e)));
   });
   app.get("/album/:token/zip", (req, res) => {
     const e = sharedEvent(req.params.token);
     if (!e) return notShared(res);
-    const photos = albumPhotos(e.id);
+    const photos = albumView(e);
     if (!photos.length) return res.status(404).send("No photos yet.");
     sendZip(res, photos, `${zipName(e.name)}.zip`);
   });
-  app.get("/album/:token/thumb/:id", (req, res) => {
+  // Album pictures by stand-in id only (never the real photo id).
+  const albumPhoto = (req) => {
     const e = sharedEvent(req.params.token);
-    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
-    if (!e || !fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`)) || readMeta(id).eventId !== e.id) return res.status(404).end();
-    serveThumb(id, res);
+    const alias = String(req.params.id).replace(/\.jpg$/, "").replace(/[^a-f0-9]/g, "");
+    return e && alias ? albumView(e).find((p) => p.id === alias) : null;
+  };
+  app.get("/album/:token/thumb/:id", (req, res) => {
+    const p = albumPhoto(req);
+    if (!p) return res.status(404).end();
+    serveThumb(p.realId, res);
+  });
+  app.get("/album/:token/photo/:id", (req, res) => {
+    const p = albumPhoto(req);
+    if (!p) return res.status(404).end();
+    res.set("Cache-Control", "no-store");
+    res.sendFile(path.join(PHOTO_DIR, `${p.realId}.jpg`));
   });
   app.get("/admin/looks", (req, res) => res.send(looksPage(baseRules)));
 

@@ -40,6 +40,7 @@ const ALLOWED_MODELS = [
 const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, ""); // e.g. https://ccpb-booth.up.railway.app
 const escapeHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || ""; // empty = admin gallery switched off
+const ADMIN_USER = String(process.env.ADMIN_USER || "").trim(); // dashboard username (empty = any username)
 const BOOTH_PIN = String(process.env.BOOTH_PIN || "").trim(); // empty = booth open to anyone (no PIN screen)
 const FRAME_PATH = path.join(__dirname, "public", "frame.png"); // optional branding frame
 const DEMO_MODE = !OPENROUTER_API_KEY;
@@ -78,7 +79,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 57,
+    version: 58,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -527,7 +528,7 @@ document.getElementById('yes').onclick = async () => {
 });
 
 // ---------- Staff dashboard (/admin) – see admin.js ----------
-mountAdmin(app, { adminPassword: ADMIN_PASSWORD, baseRules: BASE_RULES, publicUrl: PUBLIC_URL });
+mountAdmin(app, { adminPassword: ADMIN_PASSWORD, adminUser: ADMIN_USER, baseRules: BASE_RULES, publicUrl: PUBLIC_URL });
 
 // An event's own booth link: ai.cetakcetakphotobooth.com/MAS27 → the booth, fixed to that event.
 app.get("/:code", (req, res, next) => {
