@@ -1487,7 +1487,7 @@ export function mountAdmin(app, { adminPassword, adminUser, baseRules, publicUrl
   // The cookie is signed with the username + password, so changing either in Railway signs everyone out.
   const SESSION_COOKIE = "ccpb_admin";
   const SESSION_MS = 30 * 24 * 3600e3;
-  const sessionKey = () => crypto.createHash("sha256").update(`${String(adminUser || "").trim().toLowerCase()}\n${adminPassword}`).digest();
+  const sessionKey = () => crypto.createHash("sha256").update(`${String(adminUser || "").normalize("NFKC").trim().toLowerCase()}\n${String(adminPassword).normalize("NFKC").trim()}`).digest();
   const sign = (exp) => crypto.createHmac("sha256", sessionKey()).update(`ccpb-admin-v1.${exp}`).digest("hex");
   const hash = (v) => crypto.createHash("sha256").update(String(v)).digest();
   const cookieOf = (req, name) => {
@@ -1521,13 +1521,17 @@ export function mountAdmin(app, { adminPassword, adminUser, baseRules, publicUrl
     if (!adminPassword) return res.status(503).json({ error: "The dashboard is switched off." });
     if (!req.is("application/json") || !sameOrigin(req)) return res.status(403).json({ error: "Please sign in from the login page." });
     if (loginBlocked(req.ip)) return res.status(429).json({ error: "Too many wrong tries. Please wait 15 minutes and try again." });
-    const user = String(req.body?.user || "").trim().toLowerCase();
-    const pass = String(req.body?.password || "");
-    const userOk = !adminUser || crypto.timingSafeEqual(hash(user), hash(adminUser.trim().toLowerCase()));
-    const passOk = crypto.timingSafeEqual(hash(pass), hash(adminPassword));
+    // Forgiving about spaces around the values, capitals in the username, and look-alike characters
+    // (copying from Railway can add a space at the end; typing on a phone can change quotes).
+    const clean = (v) => String(v ?? "").normalize("NFKC").trim();
+    const user = clean(req.body?.user).toLowerCase();
+    const pass = clean(req.body?.password);
+    const userOk = !adminUser || crypto.timingSafeEqual(hash(user), hash(clean(adminUser).toLowerCase()));
+    const passOk = crypto.timingSafeEqual(hash(pass), hash(clean(adminPassword)));
     if (!(userOk && passOk)) {
       recordLoginFail(req.ip);
-      console.warn(`[admin] wrong login from ${req.ip}`);
+      // Says which part was wrong in the Railway logs only (never on the page), to help staff sort it out.
+      console.warn(`[admin] wrong login from ${req.ip}: ${!userOk && !passOk ? "username and password" : !userOk ? "username" : "password"} wrong`);
       const left = Math.max(0, 10 - (loginFails.get(req.ip)?.count || 0));
       return res.status(401).json({ error: left ? `Wrong username or password. ${left} ${left === 1 ? "try" : "tries"} left.` : "Too many wrong tries. Please wait 15 minutes and try again." });
     }
