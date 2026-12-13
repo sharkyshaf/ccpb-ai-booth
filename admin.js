@@ -1,5 +1,5 @@
 // Staff dashboard at /admin (password protected): Events · All photos · AI looks · Start screen · Archive.
-// Browser asks for a username + password: ADMIN_USER (any username if unset) + ADMIN_PASSWORD. Wrong logins are limited.
+// Own login page (/admin/login): ADMIN_USER (any username if unset) + ADMIN_PASSWORD → signed cookie for 30 days. Wrong logins are limited.
 // Also the public event album at /album/<secret link> (only when staff switch sharing on).
 
 import fs from "node:fs";
@@ -413,6 +413,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"Montserrat",sys
 .brand img{height:52px;width:auto;display:block}
 .brand span{font-size:17px;font-weight:600;padding-left:14px;border-left:1.5px solid var(--line)}
 nav{display:flex;gap:4px;flex-wrap:wrap}
+.out{margin:0}.out button{border:1.5px solid var(--line);background:none;border-radius:999px;padding:7px 14px;font:500 14px "Montserrat",sans-serif;color:var(--muted);cursor:pointer}.out button:hover{color:var(--ink);border-color:var(--ink)}
 nav a{display:inline-flex;align-items:center;gap:6px;padding:8px 15px;border-radius:999px;text-decoration:none;color:var(--ink);font-weight:500;font-size:15px}
 nav a:hover{background:rgba(29,27,28,.06)}
 nav a.on{background:var(--ink);color:#fff}
@@ -470,7 +471,7 @@ ${SELBAR_CSS}
     "Archive",
     "archive",
     nArch ? ` <span class="n">${nArch}</span>` : ""
-  )}</nav></div></header>
+  )}</nav><form class="out" method="post" action="/admin/logout"><button type="submit" title="Sign out of the dashboard on this device">Sign out</button></form></div></header>
 <div class="wrap">
 ${body}
 </div>
@@ -1316,6 +1317,60 @@ ${viewerBlock(photos.map((p) => ({ src: p.full, id: p.id, caption: "" })))}
 </body></html>`;
 }
 
+// ---------- Login page (Draft B "Split screen") ----------
+function loginPage(next) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Sign in · Cetak Cetak Photobooth Dashboard</title><meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;font-family:"Montserrat",system-ui,sans-serif;color:#1d1b1c;display:grid;grid-template-columns:1.1fr 1fr;min-height:100vh;background:#fff}
+.side{background:#1d1b1c;color:#fff;padding:56px;display:flex;flex-direction:column;justify-content:space-between;position:relative;overflow:hidden}
+.side .logo{width:170px;height:auto;position:relative}
+.side h2{font-size:38px;line-height:1.1;margin:0 0 14px;font-weight:600}.side p{color:#bdb9bb;margin:0;font-size:15px}
+.ring{position:absolute;right:-120px;top:-120px;width:380px;height:380px;border-radius:50%;border:40px solid rgba(255,255,255,.04)}
+.dots{display:flex;gap:7px;margin-top:22px}.dots i{width:7px;height:7px;border-radius:50%}
+.dots i:nth-child(1){background:#ff0012}.dots i:nth-child(2){background:#ffc900}.dots i:nth-child(3){background:#3eb607}.dots i:nth-child(4){background:#0080ff}.dots i:nth-child(5){background:#b600ff}
+.main{display:flex;align-items:center;justify-content:center;padding:40px 24px}
+.box{width:100%;max-width:360px}h1{font-size:26px;margin:0 0 6px}.small{font-size:12.5px;color:#6d6a6c;margin:0 0 28px}
+label{display:block;font-size:12.5px;font-weight:600;margin:0 0 6px}.f{margin-bottom:16px;position:relative}
+input{width:100%;font:500 16px "Montserrat",sans-serif;padding:13px 14px;border:1.5px solid #d6d3d5;border-radius:10px;background:#fff;color:#1d1b1c;outline:none}
+input:focus{border-color:#1d1b1c}#pw{padding-right:64px}
+.eye{position:absolute;right:8px;bottom:8px;border:0;background:none;cursor:pointer;color:#6d6a6c;font:600 12px "Montserrat",sans-serif;padding:8px}
+.go{width:100%;border:0;background:#1d1b1c;color:#fff;font:700 15px "Montserrat",sans-serif;padding:15px;border-radius:999px;cursor:pointer;margin-top:6px}
+.go:disabled{opacity:.6;cursor:wait}
+.err{background:#fff1f0;color:#b42318;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:14px}.err[hidden]{display:none}
+@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:auto 1fr}.side{padding:28px 28px 30px;min-height:0;gap:26px}.side .logo{width:130px}.side h2{font-size:26px}}
+</style></head><body>
+<div class="side"><div class="ring"></div><img class="logo" src="/logo-night.png" alt="Cetak Cetak Photobooth">
+<div><h2>AI Portrait<br>Studio</h2><p>Ingat photobooth, ingat Cetak Cetak</p><div class="dots"><i></i><i></i><i></i><i></i><i></i></div></div></div>
+<div class="main"><form class="box" id="f" novalidate><h1>Welcome back</h1><p class="small">Staff sign in for the Cetak Cetak Photobooth dashboard.</p>
+<div class="err" id="err" role="alert" hidden></div>
+<div class="f"><label for="user">Username</label><input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required></div>
+<div class="f"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required><button class="eye" type="button" id="eye" aria-label="Show password">Show</button></div>
+<button class="go" id="go" type="submit">Sign in</button></form></div>
+<script>
+(function(){
+var next = ${jsonForScript(next)};
+var f = document.getElementById('f'), err = document.getElementById('err'), go = document.getElementById('go'), pw = document.getElementById('pw'), eye = document.getElementById('eye');
+eye.onclick = function(){ var show = pw.type === 'password'; pw.type = show ? 'text' : 'password'; eye.textContent = show ? 'Hide' : 'Show'; eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); };
+f.onsubmit = async function(ev){
+  ev.preventDefault();
+  var user = document.getElementById('user').value.trim();
+  if (!user || !pw.value){ err.textContent = 'Please type your username and password.'; err.hidden = false; return; }
+  go.disabled = true; go.textContent = 'Signing in…'; err.hidden = true;
+  try{
+    var r = await fetch('/admin/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ user: user, password: pw.value, next: next }) });
+    var d = await r.json().catch(function(){ return {}; });
+    if (r.ok && d.ok){ location.replace(d.next || '/admin/events'); return; }
+    err.textContent = d.error || 'Could not sign in. Please try again.'; err.hidden = false; pw.value = ''; pw.focus();
+  }catch(e){ err.textContent = 'No connection. Check the internet and try again.'; err.hidden = false; }
+  go.disabled = false; go.textContent = 'Sign in';
+};
+})();
+</script></body></html>`;
+}
+
 // ---------- Checks for the save buttons ----------
 const text = (v, max) => String(v ?? "").replace(/\r/g, "").trim().slice(0, max);
 
@@ -1428,30 +1483,75 @@ export function mountAdmin(app, { adminPassword, adminUser, baseRules, publicUrl
     allLoginFails.count++;
     if (loginFails.size > 5000) loginFails.clear();
   };
+  // ----- Sign in (our own login page; a signed cookie keeps staff signed in for 30 days) -----
+  // The cookie is signed with the username + password, so changing either in Railway signs everyone out.
+  const SESSION_COOKIE = "ccpb_admin";
+  const SESSION_MS = 30 * 24 * 3600e3;
+  const sessionKey = () => crypto.createHash("sha256").update(`${String(adminUser || "").trim().toLowerCase()}\n${adminPassword}`).digest();
+  const sign = (exp) => crypto.createHmac("sha256", sessionKey()).update(`ccpb-admin-v1.${exp}`).digest("hex");
+  const hash = (v) => crypto.createHash("sha256").update(String(v)).digest();
+  const cookieOf = (req, name) => {
+    for (const part of String(req.get("cookie") || "").split(";")) {
+      const [k, ...v] = part.trim().split("=");
+      if (k === name) { try { return decodeURIComponent(v.join("=")); } catch { return ""; } }
+    }
+    return "";
+  };
+  const signedIn = (req) => {
+    const [exp, sig] = cookieOf(req, SESSION_COOKIE).split(".");
+    if (!exp || !sig || !/^\d+$/.test(exp) || Number(exp) < Date.now()) return false;
+    return crypto.timingSafeEqual(hash(sig), hash(sign(exp)));
+  };
+  const safeNext = (v) => {
+    const n = String(v || "");
+    return n.startsWith("/admin") && !n.startsWith("/admin/login") && !/[\\\s]/.test(n) && !n.includes("//") ? n : "/admin/events";
+  };
+  const sameOrigin = (req) => {
+    const origin = req.get("origin");
+    return !origin || origin === `${req.protocol}://${req.get("host")}`;
+  };
+
+  app.get("/admin/login", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!adminPassword) return res.status(503).send("Dashboard is switched off. Add ADMIN_PASSWORD in Railway → Variables, then Deploy.");
+    if (signedIn(req)) return res.redirect(safeNext(req.query.next));
+    res.send(loginPage(safeNext(req.query.next)));
+  });
+  app.post("/admin/login", (req, res) => {
+    if (!adminPassword) return res.status(503).json({ error: "The dashboard is switched off." });
+    if (!req.is("application/json") || !sameOrigin(req)) return res.status(403).json({ error: "Please sign in from the login page." });
+    if (loginBlocked(req.ip)) return res.status(429).json({ error: "Too many wrong tries. Please wait 15 minutes and try again." });
+    const user = String(req.body?.user || "").trim().toLowerCase();
+    const pass = String(req.body?.password || "");
+    const userOk = !adminUser || crypto.timingSafeEqual(hash(user), hash(adminUser.trim().toLowerCase()));
+    const passOk = crypto.timingSafeEqual(hash(pass), hash(adminPassword));
+    if (!(userOk && passOk)) {
+      recordLoginFail(req.ip);
+      console.warn(`[admin] wrong login from ${req.ip}`);
+      const left = Math.max(0, 10 - (loginFails.get(req.ip)?.count || 0));
+      return res.status(401).json({ error: left ? `Wrong username or password. ${left} ${left === 1 ? "try" : "tries"} left.` : "Too many wrong tries. Please wait 15 minutes and try again." });
+    }
+    loginFails.delete(req.ip);
+    const exp = String(Date.now() + SESSION_MS);
+    res.cookie(SESSION_COOKIE, `${exp}.${sign(exp)}`, { httpOnly: true, sameSite: "lax", secure: req.secure, maxAge: SESSION_MS, path: "/admin" });
+    console.log(`[admin] signed in from ${req.ip}`);
+    res.json({ ok: true, next: safeNext(req.body?.next) });
+  });
+  app.post("/admin/logout", (req, res) => {
+    if (!sameOrigin(req)) return res.status(403).send("Not allowed.");
+    res.clearCookie(SESSION_COOKIE, { path: "/admin" });
+    res.redirect(303, "/admin/login");
+  });
+
   app.use("/admin", (req, res, next) => {
     if (!adminPassword) {
       return res.status(503).send("Dashboard is switched off. Add ADMIN_PASSWORD in Railway → Variables, then Deploy.");
     }
-    const [scheme, encoded] = String(req.get("authorization") || "").split(" ");
-    const pair = scheme === "Basic" && encoded ? Buffer.from(encoded, "base64").toString() : "";
-    const user = pair.split(":")[0].trim().toLowerCase();
-    const given = pair.split(":").slice(1).join(":");
-    const hash = (v) => crypto.createHash("sha256").update(v).digest();
-    const askAgain = () => {
-      res.set("WWW-Authenticate", 'Basic realm="Cetak Cetak Photobooth Dashboard", charset="UTF-8"');
-      res.status(401).send("Password needed.");
-    };
-    if (!pair) return askAgain(); // first visit: the browser hasn't sent a login yet
-    if (loginBlocked(req.ip)) return res.status(429).send("Too many wrong logins. Please wait 15 minutes and try again.");
-    const userOk = !adminUser || crypto.timingSafeEqual(hash(user), hash(adminUser.trim().toLowerCase()));
-    const passOk = crypto.timingSafeEqual(hash(given), hash(adminPassword));
-    if (userOk && passOk) {
-      loginFails.delete(req.ip);
-      return next();
-    }
-    recordLoginFail(req.ip);
-    console.warn(`[admin] wrong login from ${req.ip}`);
-    askAgain();
+    if (signedIn(req)) return next();
+    res.set("Cache-Control", "no-store");
+    // Pages go to the login page (and come back after); dashboard saves get a short message.
+    if (req.method === "GET" && !req.path.startsWith("/api/")) return res.redirect(`/admin/login?next=${encodeURIComponent(req.originalUrl)}`);
+    res.status(401).json({ error: "You've been signed out. Please reload the page and sign in again." });
   });
   for (const p of listPhotos()) if (p.deleteRequestedAt) archivePhoto(p.id, "guest");
   // Older guest deletions (before the 24h undo) get 24h from now, then everything past its time is deleted forever.
