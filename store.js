@@ -16,6 +16,7 @@ export const THUMB_DIR = path.join(DATA_DIR, "thumbs"); // small previews for th
 export const ASSET_DIR = path.join(DATA_DIR, "assets"); // event cover images (public, served at /cover)
 export const DELETED_DIR = path.join(DATA_DIR, "deleted"); // photos staff deleted (kept here, not shown anywhere)
 export const REF_DIR = path.join(DATA_DIR, "refs"); // reference pictures for AI looks (dashboard only, sent to the AI)
+export const LOOK_COVER = /^look-\d+-[0-9a-f]{6}\.jpg$/; // a look's cover picture (ASSET_DIR, public at /cover/)
 export const REF_NAME = /^ref-\d+-[0-9a-f]{6}\.jpg$/;
 export const MAX_REFS = 5;
 export const OVERLAY_DIR = path.join(DATA_DIR, "overlays"); // per-event 4x6 overlay frames (PNG 1200x1800)

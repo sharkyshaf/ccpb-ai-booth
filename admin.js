@@ -9,7 +9,7 @@ import sharp from "sharp";
 import archiver from "archiver";
 import QRCode from "qrcode";
 import {
-  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, MAX_REFS, OVERLAY_DIR, OVERLAY_NAME, overlayWindow, overlayBox, cleanBox,
+  PHOTO_DIR, META_DIR, THUMB_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, LOOK_COVER, REF_NAME, MAX_REFS, OVERLAY_DIR, OVERLAY_NAME, overlayWindow, overlayBox, cleanBox,
   loadThemes, saveThemes, newThemeId, loadSettings, saveSettings, DEFAULT_COVER,
   loadEvents, saveEvents, newEventId, newAlbumToken, eventTimes, boothEvent, BOOTH_EARLY_MS, BOOTH_LATE_MS,
   newEventCode, cleanCode, CODE_RE, RESERVED_CODES, DEFAULT_BOOTH, cleanBooth,
@@ -820,10 +820,12 @@ function looksPage(baseRules) {
 <span class="spacer"></span><button class="btn ghost sm" data-move="-1" ${i === 0 ? "disabled" : ""} title="Move up">↑</button><button class="btn ghost sm" data-move="1" ${i === themes.length - 1 ? "disabled" : ""} title="Move down">↓</button></div>
 <div class="two"><div><label>Name on the booth</label><input type="text" class="f-name" maxlength="60" value="${escapeHtml(t.name)}"></div>
 <div><label>Short description</label><input type="text" class="f-subtitle" maxlength="120" value="${escapeHtml(t.subtitle || "")}"></div></div>
+<label>Cover picture <small>– shown to guests on the booth's "Choose your look" screen. Best: a finished AI photo of this look without the event frame, portrait shape. Saved straight away.</small></label>
+<div class="refs lcover" data-cover="${LOOK_COVER.test(t.cover || "") ? t.cover : ""}"></div>
 <label>Prompt <small>– what the AI should do. Describe outfit, place, lighting, framing.</small></label>
 <textarea class="f-prompt" maxlength="4000">${escapeHtml(t.prompt)}</textarea>
 <label>Reference pictures <small>– up to ${MAX_REFS}, e.g. the gown, the backdrop, the lighting you want. The AI copies the style, never the faces. Saved straight away.</small></label>
-<div class="refs" data-refs="${escapeHtml(JSON.stringify(t.refs || []))}"></div>
+<div class="refs lrefs" data-refs="${escapeHtml(JSON.stringify(t.refs || []))}"></div>
 <div class="two"><div><label>Most people allowed</label><select class="f-max">${[1, 2, 3, 4].map((n) => `<option ${n === (t.maxPeople || 4) ? "selected" : ""}>${n}</option>`).join("")}</select></div>
 <div><label>Show on the booth?</label><label class="check"><input type="checkbox" class="f-enabled" ${t.enabled ? "checked" : ""}> Yes, guests can pick this look</label></div></div>
 <div class="actions"><button class="btn save">Save</button><span class="msg"></span><span class="spacer"></span><button class="btn danger del">Delete</button></div>
@@ -851,6 +853,7 @@ details{margin:6px 0 22px}
 .ref button{position:absolute;top:5px;right:5px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(255,255,255,.92);color:#b3261e;font:700 15px/1 Montserrat,sans-serif;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.2)}
 .refadd{width:96px;height:128px;border-radius:12px;border:2px dashed #cfcdcf;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer;text-align:center;background:#fff}
 .refadd b{font-size:26px;line-height:1;color:#1d1b1c}
+.refs .refadd{margin:0}
 .refadd.busy{opacity:.6;pointer-events:none}
 .refbig{position:fixed;inset:0;background:rgba(29,27,28,.85);display:flex;align-items:center;justify-content:center;z-index:50;cursor:zoom-out}
 .refbig img{max-width:92vw;max-height:92vh;border-radius:12px}
@@ -874,7 +877,7 @@ function shrink(file){
   });
 }
 function drawRefs(card){
-  const box = card.querySelector('.refs'), id = card.dataset.id, msg = card.querySelector('.msg');
+  const box = card.querySelector('.lrefs'), id = card.dataset.id, msg = card.querySelector('.msg');
   const refs = JSON.parse(box.dataset.refs || '[]');
   box.innerHTML = refs.map(f => '<div class="ref"><img src="/admin/ref/' + f + '" alt="" loading="lazy"><button type="button" title="Remove" data-f="' + f + '">×</button></div>').join('')
     + (refs.length < MAX_REFS ? '<label class="refadd"><b>+</b>Add pictures<small>' + refs.length + ' of ' + MAX_REFS + '</small><input type="file" accept="image/*" multiple hidden></label>' : '');
@@ -895,8 +898,27 @@ function drawRefs(card){
     drawRefs(card);
   };
 }
+// Cover picture: one per look, shown to guests on the booth.
+function drawCover(card){
+  const box = card.querySelector('.lcover'), id = card.dataset.id, msg = card.querySelector('.msg'), f = box.dataset.cover;
+  box.innerHTML = (f ? '<div class="ref"><img src="/cover/' + f + '" alt="Cover picture"><button type="button" title="Remove cover picture" aria-label="Remove cover picture">×</button></div>' : '')
+    + '<label class="refadd"><b>' + (f ? '↻' : '+') + '</b>' + (f ? 'Change cover' : 'Add cover') + '<input type="file" accept="image/*" hidden></label>';
+  const im = box.querySelector('.ref img'), rm = box.querySelector('.ref button'), input = box.querySelector('input');
+  if (im) im.onclick = () => { const d = document.createElement('div'); d.className = 'refbig'; d.innerHTML = '<img src="' + im.src + '">'; d.onclick = () => d.remove(); document.body.appendChild(d); };
+  const save = async (image) => { const d = await send('/admin/api/looks/' + encodeURIComponent(id) + '/cover', { image: image }, msg); box.dataset.cover = d.cover || ''; };
+  if (rm) rm.onclick = async () => {
+    if (!(await ask({ title: 'Remove this cover picture?', text: 'Guests will see only the name of this look.', ok: 'Remove', danger: true }))) return;
+    try{ await save(null); drawCover(card); }catch(e){}
+  };
+  input.onchange = async () => {
+    if (!input.files[0]) return;
+    box.querySelector('.refadd').classList.add('busy');
+    try{ await save(await shrink(input.files[0])); }catch(e){ msg.className = 'msg bad'; msg.textContent = e.message; }
+    drawCover(card);
+  };
+}
 document.querySelectorAll('.look').forEach(card => {
-  drawRefs(card);
+  drawRefs(card); drawCover(card);
   const id = card.dataset.id, msg = card.querySelector('.msg'), q = (s) => card.querySelector(s);
   q('.save').onclick = async () => {
     q('.save').disabled = true;
@@ -2093,6 +2115,34 @@ export function mountAdmin(app, { adminPassword, adminUser, baseRules, publicUrl
     console.log(`[admin] reference picture added to ${look.id} (${look.refs.length})`);
     res.json({ ok: true, refs: look.refs, message: "Picture added ✓" });
   });
+  // Cover picture for a look (guests see it on the booth). image: null removes it.
+  app.post("/admin/api/looks/:id/cover", sameSiteJson, async (req, res) => {
+    const gone = () => res.status(404).json({ error: "That look no longer exists. Reload the page." });
+    if (!loadThemes().some((t) => t.id === req.params.id)) return gone();
+    let name = null;
+    if (req.body?.image !== null) {
+      const m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(String(req.body?.image || ""));
+      if (!m) return res.status(400).json({ error: "Please pick a JPG or PNG picture." });
+      name = `look-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.jpg`;
+      try {
+        await sharp(Buffer.from(m[2], "base64")).rotate().resize({ width: 1000, height: 1500, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 84 }).toFile(path.join(ASSET_DIR, name));
+      } catch {
+        return res.status(400).json({ error: "Could not read that picture. Try a different JPG or PNG." });
+      }
+    }
+    const themes = loadThemes(); // read again: something else may have been saved while the picture was processed
+    const look = themes.find((t) => t.id === req.params.id);
+    if (!look) {
+      if (name) fs.rmSync(path.join(ASSET_DIR, name), { force: true });
+      return gone();
+    }
+    const old = look.cover;
+    look.cover = name;
+    saveThemes(themes);
+    if (LOOK_COVER.test(old || "")) fs.rmSync(path.join(ASSET_DIR, old), { force: true });
+    console.log(`[admin] cover picture ${name ? "set for" : "removed from"} ${look.id}`);
+    res.json({ ok: true, cover: name, message: name ? "Cover saved ✓ – shown from the next guest." : "Cover removed ✓" });
+  });
   app.post("/admin/api/looks/:id/refs/delete", sameSiteJson, (req, res) => {
     const themes = loadThemes();
     const look = themes.find((t) => t.id === req.params.id);
@@ -2112,6 +2162,7 @@ export function mountAdmin(app, { adminPassword, adminUser, baseRules, publicUrl
     if (look.enabled && !rest.some((t) => t.enabled)) return res.status(400).json({ error: "At least one look must stay on the booth." });
     saveThemes(rest);
     for (const f of look.refs || []) if (REF_NAME.test(f)) fs.rmSync(path.join(REF_DIR, f), { force: true });
+    if (LOOK_COVER.test(look.cover || "")) fs.rmSync(path.join(ASSET_DIR, look.cover), { force: true });
     console.log(`[admin] look deleted: ${look.id}`);
     res.json({ ok: true });
   });

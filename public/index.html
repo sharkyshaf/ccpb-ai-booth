@@ -32,6 +32,21 @@
   .theme b{display:block;font-family:"Montserrat",sans-serif;font-size:5vw;font-weight:600}
   .theme span{color:var(--muted);font-size:2.8vw}
   .theme:active,.pill:active{border-color:var(--gold)}
+  /* Looks with cover pictures: white-edged prints. --w keeps everything on screen, also on wide screens. */
+  .themes.pics{--w:min(88vw,80vh);display:grid;grid-template-columns:1fr 1fr;gap:3vh calc(var(--w)*.045);width:calc(var(--w) + 5vw);max-width:none;max-height:82vh;overflow-y:auto;padding:1vh 2.5vw 2vh}
+  .themes.pics.n1{--w:min(60vw,42vh);grid-template-columns:1fr}
+  .themes.pics.n3{--w:min(88vw,56vh)}
+  .themes.pics.n5{--w:min(88vw,72vh);grid-template-columns:repeat(3,1fr)}
+  .pics .theme{background:none;border:0;border-radius:0;padding:0 .5vw;text-align:center;min-width:0}
+  .pics .theme:active .pic{transform:scale(.97)}
+  .pics .pic{display:flex;align-items:center;justify-content:center;aspect-ratio:2/3;overflow:hidden;background:#fff;border:calc(var(--w)*.017) solid #fff;box-shadow:0 1vh 2.4vh rgba(0,0,0,.13);transition:transform .15s}
+  .pics.n3 .pic,.pics.n5 .pic{aspect-ratio:4/5}
+  .pics .pic img{width:100%;height:100%;object-fit:cover;object-position:50% 15%;display:block;pointer-events:none}
+  .pics .pic i{font-style:normal;font-weight:600;font-size:calc(var(--w)*.05);color:var(--muted);padding:0 6%;line-height:1.25}
+  .pics .theme b{font-size:calc(var(--w)*.044);margin-top:1.6vh;line-height:1.2}
+  .pics .theme b[hidden]{display:none}
+  .pics .theme span{display:block;font-size:calc(var(--w)*.028);margin-top:.5vh;line-height:1.35}
+  .pics.n5 .theme b{font-size:calc(var(--w)*.034)}.pics.n5 .theme span{font-size:calc(var(--w)*.024)}
   .pill{background:var(--card);border:2px solid var(--line);border-radius:28px;width:17vw;height:17vw;font-family:"Montserrat",sans-serif;font-size:8vw;font-weight:600;cursor:pointer;color:var(--ink)}
   .pill small{display:block;font-family:"Montserrat";font-size:2.2vw;color:var(--muted);font-weight:500}
   #camWrap{position:relative;width:84vw;aspect-ratio:2/3;max-height:72vh;border-radius:28px;overflow:hidden;background:#cfcdcf}
@@ -196,8 +211,11 @@ async function loadBooth(){
   state.themes = d.themes;
   if (d.booth) state.booth = d.booth;
   document.getElementById('demo').style.display = d.demoMode ? 'block' : 'none';
-  document.getElementById('themeList').innerHTML = d.themes.map(t =>
-    `<div class="theme" onclick="pickTheme('${esc(t.id)}')"><b>${esc(t.name)}</b><span>${esc(t.subtitle)}</span></div>`).join('');
+  const list = document.getElementById('themeList'), n = d.themes.length;
+  const pics = d.themes.some(t => t.coverUrl); // no covers yet = the plain list of names
+  list.className = 'themes' + (pics ? ' pics ' + (n === 1 ? 'n1' : n === 2 ? 'n2' : n <= 4 ? 'n3' : 'n5') : '');
+  list.innerHTML = d.themes.map(t =>
+    `<div class="theme" onclick="pickTheme('${esc(t.id)}')">${pics ? `<div class="pic">${t.coverUrl ? `<img src="${esc(t.coverUrl)}" alt="">` : `<i>${esc(t.name)}</i>`}</div>` : ''}<b${pics && !t.coverUrl ? ' hidden' : ''}>${esc(t.name)}</b><span>${esc(t.subtitle)}</span></div>`).join('');
   applyCover(d.cover || {});
   return d;
 }

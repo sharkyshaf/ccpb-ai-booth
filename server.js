@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, eventOverlay, closestShape, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
+import { PHOTO_DIR, META_DIR, ASSET_DIR, DELETED_DIR, REF_DIR, REF_NAME, LOOK_COVER, eventOverlay, closestShape, loadVisibleThemes, loadEvents, eventTimes, boothEvent, boothCover, boothSettings, eventByCode, CODE_RE, cleanCode, RESERVED_CODES } from "./store.js";
 import { mountAdmin } from "./admin.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -80,7 +80,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 62,
+    version: 63,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -145,7 +145,7 @@ app.post("/api/unlock", (req, res) => {
 
 // Everything the booth screen needs: the looks guests can pick, and the event cover.
 app.get("/api/themes", (req, res) => {
-  const themes = loadVisibleThemes().map(({ id, name, subtitle, maxPeople }) => ({ id, name, subtitle, maxPeople }));
+  const themes = loadVisibleThemes().map(({ id, name, subtitle, maxPeople, cover }) => ({ id, name, subtitle, maxPeople, coverUrl: LOOK_COVER.test(cover || "") ? `/cover/${cover}` : null }));
   // ?event=MAS27 when the booth was opened with an event's own link
   const code = String(req.query.event || "");
   const { image, ...coverText } = boothCover(code); // that event's / the live event's cover, or the default one
