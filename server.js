@@ -80,7 +80,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 61,
+    version: 62,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -554,10 +554,10 @@ const REF_RULES = (n) => `REFERENCE PICTURES: after the guests' photo there ${n 
 
 // Added to the prompt when the event's frame covers part of the picture (e.g. a title banner on top).
 function framingRule(cover) {
-  const top = Math.ceil(cover.top * 100) + 3;
+  const top = Math.ceil(cover.top * 100) + 9; // the AI places heads a few % higher than asked, so ask for extra space
   const bottom = Math.ceil(cover.bottom * 100) + 3;
   // Never mention a frame, border or print here: the AI then paints its own gold bars and lines.
-  return `COMPOSITION: one continuous full-bleed photograph. The real scene (sky, buildings, walls, floor, flowers, fabric…) carries on naturally to all four edges. Leave generous headroom: the top ${top}% of the picture shows only background scenery, with every head and hijab completely below it.${bottom > 5 ? ` The bottom ${bottom}% shows only clothing or floor, with no faces or hands.` : ""}`;
+  return `COMPOSITION: one continuous full-bleed photograph. The real scene (sky, buildings, walls, floor, flowers, fabric…) carries on naturally to all four edges. HEADROOM (important): place the people lower in the picture, at the same size; it is fine if their legs or feet are cut off at the bottom edge. The highest point of the tallest person (top of the hair, hijab or headwear) sits about ${top}% of the way down from the top edge, never higher. Everything above that is open background scenery only.${bottom > 5 ? ` The bottom ${bottom}% shows only clothing or floor, with no faces or hands.` : ""}`;
 }
 
 async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, timeoutMs = 170_000, refs = [], aspect = "2:3") {
