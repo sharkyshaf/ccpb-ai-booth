@@ -52,6 +52,7 @@ STRICT RULES:
 - If a person wears a hijab or any head covering, keep it fully on, covering the hair and neck, in the same wrapping style. Never remove it and never show hair. Restyle the hijab's colour and fabric so it matches the new outfit and theme (for example the same or a complementary shade, in a fabric that suits the outfit), like a stylist would. Keep all clothing for that person modest (long sleeves, loose, nothing tight or revealing).
 - Keep exactly the same number of people. Do not add or remove anyone, and do not put any other people (staff, guests, passers-by) in the background.
 - No text, logos, watermarks or signatures in the image.
+- The picture is a plain photograph that fills the canvas edge to edge. Do not draw any border, frame, outline, gold line, coloured bar, strip, panel or empty band anywhere, including along the edges.
 - Output a single photorealistic image in portrait orientation.`;
 
 
@@ -79,7 +80,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 60,
+    version: 61,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -555,7 +556,8 @@ const REF_RULES = (n) => `REFERENCE PICTURES: after the guests' photo there ${n 
 function framingRule(cover) {
   const top = Math.ceil(cover.top * 100) + 3;
   const bottom = Math.ceil(cover.bottom * 100) + 3;
-  return `FRAMING: this picture is printed inside a decorative frame that covers the top ${top}%${bottom > 5 ? ` and the bottom ${bottom}%` : ""} of it. Still fill the WHOLE picture edge to edge with the scene – the background (walls, flowers, fabric, sky…) continues right to every edge. Never leave white, blank or empty bands or borders. In the covered area put only background scenery. Every head, hijab, face and hand must be fully inside the uncovered part, with a little space above the tallest head.`;
+  // Never mention a frame, border or print here: the AI then paints its own gold bars and lines.
+  return `COMPOSITION: one continuous full-bleed photograph. The real scene (sky, buildings, walls, floor, flowers, fabric…) carries on naturally to all four edges. Leave generous headroom: the top ${top}% of the picture shows only background scenery, with every head and hijab completely below it.${bottom > 5 ? ` The bottom ${bottom}% shows only clothing or floor, with no faces or hands.` : ""}`;
 }
 
 async function callOpenRouter(imageDataUrl, prompt, model = OPENROUTER_MODEL, timeoutMs = 170_000, refs = [], aspect = "2:3") {
@@ -657,7 +659,7 @@ async function applyFrameNow(buffer, overlay) {
     // Staff's photo box: photo cropped to the box, rotated, placed on a blurred copy of itself (so no white gaps
     // where the frame's window is bigger than the box), frame behind or in front.
     const { x, y, w, h, r } = overlay.box;
-    buffer = await cutWhiteBands(buffer);
+    buffer = await cutPlainBands(await cutWhiteBands(buffer));
     let photo = await sharp(buffer).rotate().resize(w, h, { fit: "cover" }).png().toBuffer();
     if (r) photo = await sharp(photo).rotate(r, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
     const m = await sharp(photo).metadata();
@@ -689,6 +691,61 @@ async function cutWhiteBands(buffer) {
     if (cut.every((c) => c < 0.01) || cut.some((c) => c > 0.35)) return src.data; // nothing to cut, or not a band
     console.log(`[frame] cut white bands from the AI picture (l ${left}, r ${right}, t ${top}, b ${bottom} px)`);
     return data;
+  } catch {
+    return buffer;
+  }
+}
+
+// Same safety net for bars of any colour (gold, black…). A bar = the lines from the edge inwards all look the same,
+// then nearly the whole width changes at one straight line. Only bars up to 15% of a side are cut.
+async function cutPlainBands(buffer) {
+  try {
+    const W = 300, H = 450;
+    const { data: px } = await sharp(buffer).rotate().removeAlpha().toColourspace("srgb").resize(W, H, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+    const diff = (a, b) => Math.max(Math.abs(px[a] - px[b]), Math.abs(px[a + 1] - px[b + 1]), Math.abs(px[a + 2] - px[b + 2]));
+    const band = (depth, len, at) => {
+      let bar = 0;
+      for (let b = 3; b <= depth * 0.15; b++) {
+        let wobble = 0, steps = 0;
+        for (let i = 0; i < len; i++) {
+          wobble += diff(at(b - 1, i), at(0, i));
+          if (diff(at(b + 2, i), at(b - 1, i)) > 28) steps++;
+        }
+        if (wobble / len > 12) break; // not a plain bar
+        if (steps / len >= 0.85) { bar = (b + 2) / depth; break; }
+      }
+      // A painted picture frame (moulding): every line from the edge inwards is one even colour along its length,
+      // even if the lines differ from each other. It ends where the lines turn into real scenery.
+      const from = Math.round(len * 0.2), to = Math.round(len * 0.8);
+      const uneven = (d) => {
+        let sum = 0;
+        for (let i = from; i < to; i++) sum += diff(at(d, i), at(d, from + ((i - from + ((to - from) >> 1)) % (to - from))));
+        return sum / (to - from);
+      };
+      let n = 0, changes = 0;
+      while (n < depth * 0.15 && (uneven(n) < 26 || (n > 2 && uneven(n + 1) < 26))) { // one odd line inside the moulding is fine
+        if (n && diff(at(n, len >> 1), at(n - 1, len >> 1)) > 25) changes++;
+        n++;
+      }
+      // Needs clear mouldings (light/dark lines), so plain skies, walls and dark backgrounds are never cut.
+      if (n >= 5 && n < depth * 0.15 && changes >= 2) return Math.max(bar, (n + 1) / depth);
+      return bar;
+    };
+    const at = (x, y) => (y * W + x) * 3;
+    const top = band(H, W, (d, i) => at(i, d)), bottom = band(H, W, (d, i) => at(i, H - 1 - d));
+    const left = band(W, H, (d, i) => at(d, i)), right = band(W, H, (d, i) => at(W - 1 - d, i));
+    if (!top && !bottom && !left && !right) return buffer;
+    const src = await sharp(buffer).rotate().toBuffer({ resolveWithObject: true });
+    const w = src.info.width, h = src.info.height;
+    const x = Math.ceil(left * w), y = Math.ceil(top * h);
+    console.log(`[frame] cut plain bars from the AI picture (l ${Math.round(left * 100)}%, r ${Math.round(right * 100)}%, t ${Math.round(top * 100)}%, b ${Math.round(bottom * 100)}%)`);
+    const kept = await sharp(src.data).extract({ left: x, top: y, width: w - x - Math.ceil(right * w), height: h - y - Math.ceil(bottom * h) }).png().toBuffer();
+    if (!y) return kept;
+    // Top bar: fill it with soft, blurred background instead of only cutting, so the photo isn't zoomed and heads stay
+    // clear of the event's frame.
+    const kw = (await sharp(kept).metadata()).width;
+    const strip = await sharp(kept).extract({ left: 0, top: 0, width: kw, height: y }).flip().blur(Math.max(4, y / 3)).png().toBuffer();
+    return await sharp(kept).extend({ top: y, background: "#000" }).composite([{ input: strip, left: 0, top: 0 }]).png().toBuffer();
   } catch {
     return buffer;
   }
