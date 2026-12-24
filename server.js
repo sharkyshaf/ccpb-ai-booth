@@ -80,7 +80,7 @@ app.use("/cover", express.static(ASSET_DIR, { maxAge: "30d", immutable: true }))
 app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
-    version: 63,
+    version: 64,
     demoMode: DEMO_MODE,
     model: DEMO_MODE ? null : OPENROUTER_MODEL,
     fallbackModel: DEMO_MODE || FALLBACK_MODEL === "none" ? null : FALLBACK_MODEL,
@@ -219,7 +219,7 @@ app.post("/api/generate", async (req, res) => {
     const seconds = Math.round((Date.now() - started) / 1000);
     fs.writeFileSync(
       path.join(META_DIR, `${id}.json`),
-      JSON.stringify({ id, createdAt: new Date().toISOString(), eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, overlay: overlay ? overlay.file : null, photoBox: overlay && !overlay.full ? overlay.box : null, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
+      JSON.stringify({ id, createdAt: new Date().toISOString(), track: 1, eventId, themeId: theme.id, themeName: theme.name, people: peopleCount, refs: refs.length, overlay: overlay ? overlay.file : null, photoBox: overlay && !overlay.full ? overlay.box : null, model: DEMO_MODE ? "demo" : useModel, usedFallback, seconds })
     );
 
     const base = PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
@@ -496,7 +496,7 @@ ${photoEv
     ? `<div class="eyebrow">YOUR AI PORTRAIT</div><h1>${escapeHtml(photoEv.name)}</h1><div class="meta">${escapeHtml(photoEv.day)}${photoEv.location ? ` · ${escapeHtml(photoEv.location)}` : ""}</div>`
     : `<h1 style="margin-top:18px">Your AI Portrait</h1><div class="meta"></div>`}
 <div class="mount"><img class="photo" src="/photos/${id}.jpg" alt="Your photo"></div>
-<a class="btn" href="/photos/${id}.jpg" download="cetakcetak-${id}.jpg">${gIcon(`<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5"/><path d="M5 19h14"/>`, 19)} Download photo</a>${albumLink}
+<a class="btn" id="dlBtn" href="/photos/${id}.jpg" download="cetakcetak-${id}.jpg">${gIcon(`<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5"/><path d="M5 19h14"/>`, 19)} Download photo</a>${albumLink}
 <p class="tip">iPhone: press and hold the photo, then tap "Save to Photos".</p>
 <div class="privacy" id="privacy">${
     deleteRequested
@@ -510,6 +510,13 @@ ${photoEv
 <p>Please make sure you've downloaded your photo first. It will be removed from the event album right away.</p>
 <div class="row"><button class="btn ghost" id="no" type="button">Cancel</button><button class="btn red" id="yes" type="button">Yes, request deletion</button></div></div></div>
 <script>
+// Tells the dashboard this page was opened / Download was pressed. Skipped when staff open it (?staff=1).
+(function(){
+  if (new URLSearchParams(location.search).has('staff')) return;
+  const note = (what) => fetch('/api/photos/${id}/seen', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ what }) }).catch(() => {});
+  note('open');
+  document.getElementById('dlBtn').addEventListener('click', () => note('download'));
+})();
 const ask = document.getElementById('ask'), btn = document.getElementById('reqBtn');
 if (btn) btn.onclick = () => ask.classList.add('on');
 document.getElementById('no').onclick = () => ask.classList.remove('on');

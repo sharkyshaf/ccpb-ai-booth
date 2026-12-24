@@ -42,6 +42,29 @@ function writeMeta(id, meta) {
   metaCache.set(id, meta);
 }
 
+// Guest opened their /p/ page ("open") or pressed Download ("download"). Only the first time of each is kept.
+function markSeen(id, what) {
+  if (!fs.existsSync(path.join(PHOTO_DIR, `${id}.jpg`))) return false;
+  metaCache.delete(id); // read the file fresh, so we never save over newer details
+  const meta = readMeta(id);
+  const now = new Date().toISOString();
+  const add = {};
+  if (!meta.openedAt) add.openedAt = now;
+  if (what === "download" && !meta.downloadedAt) add.downloadedAt = now;
+  if (Object.keys(add).length) writeMeta(id, { ...meta, id, ...add });
+  return true;
+}
+// "down" | "open" | "new" (not opened yet) | "" (photo from before we kept track, so we can't say)
+const guestStatus = (p) => (p.downloadedAt ? "down" : p.openedAt ? "open" : p.track ? "new" : "");
+function guestStatusText(p) {
+  const s = guestStatus(p);
+  if (s === "new") return "Not opened";
+  if (!s) return "";
+  const d = new Date(s === "down" ? p.downloadedAt : p.openedAt);
+  const when = dayKey(d) === p.day ? timeLabel(d) : `${new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, day: "numeric", month: "short" }).format(d)}, ${timeLabel(d)}`;
+  return `${s === "down" ? "Downloaded" : "Opened"} ${when}`;
+}
+
 // Every saved photo, newest first, with whatever details we have for it.
 function listPhotos() {
   const eventNames = new Map(loadEvents().map((e) => [e.id, e.name]));
@@ -134,7 +157,7 @@ const archiveNote = (list, eventId) =>
 const modelShort = (m) => (m ? String(m).split("/").pop() : "");
 // Full details (for the big viewer): time · look · people · model · seconds
 const photoCaption = (p) =>
-  [timeLabel(p.date), p.themeName, p.people ? peopleLabel(p.people) : "", p.model ? modelShort(p.model) + (p.usedFallback ? " (backup)" : "") : "", p.seconds != null ? `${p.seconds}s` : ""]
+  [timeLabel(p.date), p.themeName, p.people ? peopleLabel(p.people) : "", p.model ? modelShort(p.model) + (p.usedFallback ? " (backup)" : "") : "", p.seconds != null ? `${p.seconds}s` : "", guestStatusText(p)]
     .filter(Boolean)
     .join(" · ");
 const peopleLabel = (n) => `${n} ${n == 1 ? "person" : "people"}`;
@@ -174,6 +197,9 @@ figure img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;background
 .info .sub{font-size:12px;color:var(--muted);line-height:1.4}
 .chip{display:inline-block;max-width:100%;margin-top:5px;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:#efeeef;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
 .chip.guest{background:#f8e5e3;color:#a1342d}
+.chip.st-down{background:#e3f3dc;color:#2c6e12}
+.chip.st-open{background:#fff3cc;color:#7a5a00}
+.info .chip+.chip{margin-top:4px}
 .chip.ev{background:#f4ecdf;color:#8a6a35}
 .acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:4px;padding:6px 8px 8px}
 .act{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:7px 2px 6px;border:0;border-radius:8px;background:#f4f3f4;color:var(--ink);font:600 11px "Montserrat",sans-serif;text-decoration:none;cursor:pointer;line-height:1.1;text-align:center}
@@ -230,7 +256,9 @@ function photoCard(p, mode, thumbUrl) {
   }
   const sub = [timeLabel(p.date), p.people ? peopleLabel(p.people) : ""].filter(Boolean).join(" · ");
   const chip = mode === "photos" ? (p.eventName ? `<span class="chip ev">${escapeHtml(p.eventName)}</span>` : `<span class="chip">No event</span>`) : "";
-  return `<figure data-id="${p.id}">${tick}${img}<div class="info"><b>${title}</b><div class="sub">${escapeHtml(sub)}</div>${chip}</div>
+  const st = guestStatus(p);
+  const stChip = st ? `<div><span class="chip st-${st}">${escapeHtml(guestStatusText(p))}</span></div>` : "";
+  return `<figure data-id="${p.id}" data-st="${st}">${tick}${img}<div class="info"><b>${title}</b><div class="sub">${escapeHtml(sub)}</div>${chip}${stChip}</div>
 <div class="acts">${dl(`/photos/${p.id}.jpg`)}${act("qrp", ICON.qr, "QR")}${act("red delp", ICON.trash, "Delete")}</div></figure>`;
 }
 
@@ -253,7 +281,7 @@ function draw(){
 function toggle(id){ sel.has(id) ? sel.delete(id) : sel.add(id); draw(); }
 window.selectedIds = () => { draw(); return [...sel]; };
 window.clearSelection = () => { sel.clear(); draw(); };
-window.selectIn = (el) => { el.querySelectorAll('figure[data-id]').forEach(f => sel.add(f.dataset.id)); draw(); };
+window.selectIn = (el) => { el.querySelectorAll('figure[data-id]:not([hidden])').forEach(f => sel.add(f.dataset.id)); draw(); };
 document.addEventListener('click', (e) => {
   const t = e.target.closest('.tick');
   if (t){ e.preventDefault(); toggle(t.dataset.id); return; }
@@ -292,8 +320,10 @@ function viewerBlock(items, canDelete = false) {
 const photos = ${jsonForScript(items)};
 const lb = document.getElementById('lb'), img = lb.querySelector('img'), cap = lb.querySelector('.cap'), dl = lb.querySelector('.dl2');
 let cur = 0;
+const shown = (p) => { const f = document.querySelector('figure[data-id="' + p.id + '"]'); return !f || !f.hidden; };
+function step(d){ for (let k = 1; k <= photos.length; k++){ const i = (cur + d * k + photos.length * k) % photos.length; if (shown(photos[i])) return show(i); } }
 function show(i){ if (!photos.length) return; cur = (i + photos.length) % photos.length; const p = photos[cur];
-  img.src = p.src; cap.textContent = (p.caption ? p.caption + '  ' : '') + '(' + (cur + 1) + ' of ' + photos.length + ')'; dl.href = p.src; dl.download = 'cetakcetak-' + p.id + '.jpg';
+  img.src = p.src; cap.textContent = (p.caption ? p.caption + '  ' : '') + '(' + (photos.slice(0, cur + 1).filter(shown).length) + ' of ' + photos.filter(shown).length + ')'; dl.href = p.src; dl.download = 'cetakcetak-' + p.id + '.jpg';
   lb.classList.add('on'); }
 function hide(){ lb.classList.remove('on'); img.removeAttribute('src'); }
 document.querySelectorAll('.open').forEach(b => b.onclick = () => show(photos.findIndex(p => p.id === b.dataset.id)));
@@ -305,25 +335,46 @@ async function del(id){
   const i = photos.findIndex(p => p.id === id); if (i >= 0) photos.splice(i, 1);
   return true;
 }
-document.querySelectorAll('.delp').forEach(b => b.onclick = () => del(b.dataset.id));
+document.querySelectorAll('.delp').forEach(b => b.onclick = async () => { if (await del(b.dataset.id) && window.stCount) stCount(); });
 document.querySelectorAll('.qrp').forEach(b => b.onclick = () => showQr(b.dataset.id));
 const qr2 = lb.querySelector('.qr2');
 if (qr2) qr2.onclick = () => photos[cur] && showQr(photos[cur].id);
 const del2 = lb.querySelector('.del2');
 if (del2) del2.onclick = async () => { const id = photos[cur] && photos[cur].id; if (!id || !(await del(id))) return;
-  if (!photos.length) hide(); else show(cur >= photos.length ? photos.length - 1 : cur); };
-lb.querySelector('.prev').onclick = () => show(cur - 1);
-lb.querySelector('.next').onclick = () => show(cur + 1);
+  if (window.stCount) stCount();
+  if (!photos.some(shown)) hide(); else { cur -= 1; step(1); } };
+lb.querySelector('.prev').onclick = () => step(-1);
+lb.querySelector('.next').onclick = () => step(1);
 lb.querySelector('.close').onclick = hide;
 lb.onclick = (e) => { if (e.target === lb) hide(); };
 document.addEventListener('keydown', (e) => { if (!lb.classList.contains('on')) return;
-  if (e.key === 'ArrowLeft') show(cur - 1); else if (e.key === 'ArrowRight') show(cur + 1); else if (e.key === 'Escape') hide(); });
+  if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); else if (e.key === 'Escape') hide(); });
 let x0 = null; lb.addEventListener('touchstart', e => x0 = e.touches[0].clientX, {passive:true});
 lb.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
-  if (Math.abs(dx) > 50) show(cur + (dx < 0 ? 1 : -1)); });
+  if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); });
 })();
 </script>`;
 }
+
+// Event page: show all / not downloaded / downloaded photos.
+const STATUS_FILTER = `<style>.stf{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0 0}.stf button{border:1.5px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:8px 15px;font:600 13px "Montserrat",sans-serif;cursor:pointer}.stf button.on{background:var(--ink);border-color:var(--ink);color:#fff}</style>
+<div class="stf" id="stf" role="group" aria-label="Filter photos"><button type="button" data-f="all" class="on"></button><button type="button" data-f="no"></button><button type="button" data-f="down"></button></div>
+<p class="muted" id="stNote" style="font-size:13px;margin:8px 0 0"></p>
+<script>
+(function(){
+const bar = document.getElementById('stf'); let f = 'all';
+const figs = () => [...document.querySelectorAll('figure[data-st]')];
+const fits = (st, k) => k === 'all' || (k === 'down' ? st === 'down' : st === 'new' || st === 'open');
+const names = { all: 'All', no: 'Not downloaded', down: 'Downloaded' };
+window.stCount = () => { const list = figs();
+  bar.querySelectorAll('button').forEach(b => { b.textContent = names[b.dataset.f] + ' (' + list.filter(x => fits(x.dataset.st, b.dataset.f)).length + ')'; b.classList.toggle('on', b.dataset.f === f); b.setAttribute('aria-pressed', b.dataset.f === f); });
+  const old = list.filter(x => !x.dataset.st).length;
+  document.getElementById('stNote').textContent = 'Yellow = the guest opened the page but did not press Download (iPhone guests may have saved it by holding the photo).' + (old ? ' ' + old + ' older photo' + (old === 1 ? ' has' : 's have') + ' no label, because downloads were not recorded yet.' : ''); };
+bar.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; f = b.dataset.f; if (window.clearSelection) clearSelection();
+  figs().forEach(x => x.hidden = !fits(x.dataset.st, f)); stCount(); };
+document.addEventListener('DOMContentLoaded', stCount);
+})();
+</script>`;
 
 // ---------- Archive tab ----------
 function archivePage(req) {
@@ -505,7 +556,7 @@ async function showQr(id){
   const box = document.getElementById('qrbox'), $q = (x) => document.getElementById(x);
   let d; try{ d = await fetch('/admin/api/photos/' + id + '/link').then(r => { if (!r.ok) throw 0; return r.json(); }); }
   catch(e){ return tell('QR not available', 'This photo may have been deleted. Reload the page.'); }
-  $q('qrImg').src = '/admin/qr/' + id + '.png'; $q('qrLink').value = d.url; $q('qrOpen').href = d.url;
+  $q('qrImg').src = '/admin/qr/' + id + '.png'; $q('qrLink').value = d.url; $q('qrOpen').href = d.url + '?staff=1';
   $q('qrDl').href = '/admin/qr/' + id + '.png?download=1'; $q('qrDl').download = 'qr-' + id + '.png'; $q('qrCopy').textContent = 'Copy';
   box.classList.add('on');
   const close = () => { box.classList.remove('on'); document.removeEventListener('keydown', key, true); };
@@ -1286,6 +1337,7 @@ ${overlayBlock(e, hasOverlayFile(e) ? await overlayBox(e.overlay) : null, hasOve
 ${photos.length ? `<div class="right"><a class="btn" href="/admin/events/${e.id}/zip">${ICON.download} Download all</a></div>` : ""}</div>
 ${archiveNote(listArchived().filter((p) => p.eventId === e.id), e.id)}
 ${loose.length ? `<div class="loose">${loose.length} photo${loose.length === 1 ? "" : "s"} from this day ${loose.length === 1 ? "isn't" : "aren't"} in any event yet.<button class="btn" id="claim">Add ${loose.length === 1 ? "it" : "them"} to this event</button><span class="msg" id="cmsg"></span></div>` : ""}
+${photos.some(guestStatus) ? STATUS_FILTER : ""}
 ${photos.length ? `<div class="grid" style="margin-top:12px">${photos.map((p) => photoCard(p, "event", `/admin/thumb/${p.id}`)).join("")}</div>` : `<p class="muted">No photos yet. Photos taken on the booth during the event appear here.</p>`}
 ${viewerBlock(photos.map((p) => ({ src: `/photos/${p.id}.jpg`, id: p.id, caption: photoCaption(p) })), true)}
 ${photoBulkBar()}
@@ -1906,6 +1958,14 @@ export function mountAdmin(app, { adminPassword, adminUser, baseRules, publicUrl
     const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
     if (!id || !archivePhoto(id, "staff")) return res.status(404).json({ error: "That photo is already gone. Reload the page." });
     res.json({ ok: true, message: "Moved to the Archive" });
+  });
+
+  // The guest's /p/ page tells us it was opened / Download was pressed.
+  app.post("/api/photos/:id/seen", (req, res) => {
+    if (!req.is("application/json")) return res.status(415).json({ error: "Not allowed." });
+    const id = String(req.params.id).replace(/[^a-f0-9]/g, "");
+    if (!id || !markSeen(id, req.body?.what === "download" ? "download" : "open")) return res.status(404).json({ error: "Photo not found." });
+    res.json({ ok: true });
   });
 
   // Guest presses "Request deletion" on their /p/ page → straight to the Archive (gone from album + dashboard).
